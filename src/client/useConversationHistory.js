@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { localDate } from "../utils/localDate.mjs";
 
 const CHAT_PREFIX = "checkin-conversation:";
 const ACTIVE_CHAT_KEY = "checkin-active-conversation";
@@ -79,10 +80,11 @@ export default function useConversationHistory() {
     }
     if (!chat && !createIfMissing) return;
 
-    const updated = {
-      ...update(chat || { id, messages: [], formData: null }),
-      updatedAt: Date.now()
-    };
+    const updatedAt = Date.now();
+    const updated = { ...update(chat || { id, messages: [], formData: null }), updatedAt };
+    if ((updated.formId ?? "checkin") === "checkin" && !updated.checkinDate) {
+      updated.checkinDate = localDate(new Date(chat?.updatedAt ?? updatedAt));
+    }
 
     try {
       localStorage.setItem(storageKey, JSON.stringify(updated));

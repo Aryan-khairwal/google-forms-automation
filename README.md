@@ -29,17 +29,19 @@ AutoForm is licensed for authorized internal office use. See the [AutoForm Inter
 
 ## Desktop App
 
-The Electron app keeps the same chat, form previews, and Google Forms workflows. It bundles the interface, Node.js, and the Chromium browser used by Playwright. Google Forms opens in a separate browser window for sign-in and review.
+The Electron app keeps the same chat, form previews, and Google Forms workflows. It downloads the matching Playwright Chromium version on demand for the separate Google Forms window used for sign-in and review.
 
 Authorized office team members can download the installer for their operating system from [GitHub Releases](https://github.com/Aryan-khairwal/google-forms-automation/releases). On Windows x64, run the `.exe` and open **AutoForm** from the Start menu. On Ubuntu or Debian x86-64, install the `.deb` with APT and open **AutoForm** from the applications menu.
 
 ```bash
-sudo apt install ./autoform-1.0.3-amd64.deb
+sudo apt install ./autoform-1.1.0-amd64.deb
 ```
 
-On first launch, add your AI provider key in **Settings**. The desktop app has its own conversation history, settings, and Google sign-in. It stores them under the desktop app’s local user data directory.
+On Windows, the per-user installer downloads Chromium during setup. On Linux, APT installs the system libraries and AutoForm downloads Chromium on first launch. If the browser download fails, open AutoForm and retry by running a form when you’re back online. AutoForm reuses the browser across launches and downloads a new copy when a release requires a different Chromium version.
 
-AutoForm checks GitHub Releases on startup and downloads available updates. Choose **Restart and update** to apply one, or use **Help → Check for Updates** to install it later. Press **Alt** if the application menu is hidden. On Linux, the package installer can ask for administrator approval. Install version 1.0.3 or later once to enable updates on an older installation.
+On first launch, add your AI provider key in **Settings**. The desktop app stores conversation history, settings, Google sign-in, and the browser in its local user data directory.
+
+To check GitHub Releases, choose **Help → Check for Updates**. Choose **Download Update** to fetch an available release, then **Restart and Update** to apply it. If you choose **Later** after downloading, use the same Help menu item to return to the restart prompt. On Linux, the package installer can ask for administrator approval.
 
 To launch from source or build a local installer, run the matching command on the target operating system after `npm ci`.
 
@@ -157,16 +159,18 @@ On your **first automation run**:
 4. Set **Auto-Submit**:
    - **OFF (Default)**. Playwright follows the sections for the projects in your preview, fills the Final section, and leaves the form open for your review.
    - **ON**. Playwright fills the form, clicks Submit, and waits for the confirmation screen.
-5. Click **Confirm & Fill Day Plan with Playwright**.
+5. Click **Fill Daily Check-in**.
 6. Watch the real-time Playwright logs as each field is filled!
 
 Use the conversation history to start a **New chat** or reopen an earlier one. Messages and the editable form preview are saved in the current browser. Use the delete button next to a chat to remove it from that browser.
+
+In a new Daily Check-in, the configured AI provider uses project names and task descriptions from up to three recent saved check-ins to suggest a plan and two alternatives. The suggestions reuse project slots and hours from the latest check-in. Choose a plan to load it directly into the editable preview, or select **Use last Daily Check-in** while the AI is still working. Review or adjust the draft and select **Fill Daily Check-in**. Prompts saved in **Settings** can still be used in the chat.
 
 You can start with partial details. The chat keeps your draft and asks for the next missing answer. For example, give the tasks for Project 3 first, then reply with `2 hours` when it asks for planned time.
 
 ### Daily Status and Leave Application
 
-- **Daily Status** records completed work for the status date. Enter up to four projects with actual hours spent, hours billed, and equivalent billable hours. The app calculates the total and selects the full-day answer at 8 hours 30 minutes. For any other total, choose the reason in the preview.
+- **Daily Status** opens with a review draft when today's Daily Check-in is available. Confirm the completed work and actual hours, then select **Fill Daily Status**. Use **Start blank** to prepare a report for another date. The app calculates the total and selects the full-day answer at 8 hours 30 minutes. For any other total, choose the reason in the preview.
 - **Leave Application** defaults to **1 day** when you give a single date without a duration. For **Casual leave (Paid)**, coverage defaults to **None** and work completed defaults to **No**. Add any supporting document in Google Forms and submit the application there.
 
 To record work for more projects, ask the chat to put that work under separate headings in **Project 4 → Tasks to be done**. The additional headings go in the task text and use the same form slot.
@@ -181,8 +185,8 @@ To record work for more projects, ask the chat to put that work under separate h
 | `npm run dev` | Runs Vite dev server with hot-reload for frontend development |
 | `npm run build` | Builds the React production bundle into `dist/` |
 | `npm run desktop` | Builds the interface and opens the Electron desktop app |
-| `npm run build:linux` | Builds the Linux desktop package with Playwright Chromium |
-| `npm run build:windows` | Builds the Windows x64 NSIS installer with Playwright Chromium |
+| `npm run build:linux` | Builds the Linux desktop package |
+| `npm run build:windows` | Builds the Windows x64 NSIS installer |
 | `npm run setup:browser` | Installs Chromium and its system dependencies on supported Linux distributions |
 | `npm run cli` | Runs direct headless/terminal Playwright automation using static config in `src/config/formData.js` |
 

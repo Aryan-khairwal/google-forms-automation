@@ -2,13 +2,6 @@ import React, { useState, useRef, useEffect } from "react";
 import { Send, Bot, User, Sparkles, HelpCircle } from "lucide-react";
 import formTemplates from "../../config/formTemplates.json";
 
-const DAILY_CHECK_IN_EXAMPLE = [
-  "Total work 08:00.",
-  "CultBooking.com: 04:00 planned, 04:00 billable. Work on the assigned tickets and review pending merge requests.",
-  "Restro Automation: 04:00 planned. Leave billable hours blank. Work on the assigned Restro ticket.",
-  "No additional projects."
-].join("\n");
-
 export default function ChatPanel({
   formId,
   formSelector,
@@ -17,21 +10,20 @@ export default function ChatPanel({
   loading,
   ready,
   statusDate,
-  todayOffer,
-  checkingToday,
-  onStartTodayStatus,
-  onQuickPrompt,
-  quickPrompts = []
+  statusFromCheckin,
+  showCheckinSuggestions,
+  checkinPrompt,
+  checkinDraft,
+  onApplyCheckinDraft,
+  checkinOptions,
+  generatedCheckin,
+  checkinSuggestions,
+  onOpenSettings
 }) {
   const [input, setInput] = useState("");
-  const [declinedToday, setDeclinedToday] = useState(false);
   const inputRef = useRef(null);
   const messagesEndRef = useRef(null);
-  const offerToday = formId === "status" && todayOffer && !declinedToday;
-  let openingQuestion = "What name should I put on the leave application?";
-  if (formId === "status") {
-    openingQuestion = statusDate ? "What did you work on?" : "What date is this status for?";
-  }
+  const checkinPromptLabel = generatedCheckin ? "Use AI-suggested plan" : "Use last Daily Check-in";
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -49,9 +41,14 @@ export default function ChatPanel({
   };
 
   const handleKeyDown = (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+    if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing) {
       handleSubmit(e);
     }
+  };
+
+  const draftPrompt = (prompt) => {
+    setInput(prompt);
+    inputRef.current?.focus();
   };
 
   return (
@@ -71,79 +68,18 @@ export default function ChatPanel({
 
       {/* Messages Scroll Area */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {messages.length === 0 && !loading && formId === "checkin" && (
+        {messages.length === 0 && !loading && formId !== "checkin" && (
           <div className="pt-4 sm:pt-8 max-w-md mx-auto">
-            <h3 className="text-lg font-semibold text-slate-800">What's on your plate today?</h3>
+            <h3 aria-live="polite" className="text-lg font-semibold text-slate-800">
+              {formId === "status" ? statusFromCheckin ? "Review today’s Daily Status" : "Start your Daily Status" : "What name should I put on the leave application?"}
+            </h3>
             <p className="mt-1 text-sm leading-6 text-slate-500">
-              Start with a project or task. I’ll ask for missing details. Billable hours default to planned hours (use <span className="font-mono text-brand-700 bg-brand-50 px-1 py-0.5 rounded">NB</span> or <span className="font-mono text-brand-700 bg-brand-50 px-1 py-0.5 rounded">billable 0</span> for non-billable, or <span className="font-mono text-brand-700 bg-brand-50 px-1 py-0.5 rounded">EB</span> for equivalent billable).
+              {formId === "status"
+                ? statusFromCheckin
+                  ? "I copied today’s planned work into the preview. Confirm the tasks you completed and the hours you spent and billed."
+                  : "Enter the date, completed work, and actual hours in the preview or chat."
+                : "Share what you have. I’ll ask for any missing details."}
             </p>
-            <button
-              type="button"
-              aria-label="Use Daily Check-in example"
-              onClick={() => {
-                setInput(DAILY_CHECK_IN_EXAMPLE);
-                inputRef.current?.focus();
-              }}
-              className="mt-4 w-full rounded-xl border border-brand-200 bg-brand-50 p-3 text-left text-xs text-brand-900 transition hover:bg-brand-100"
-            >
-              <span className="block font-semibold">Use Daily Check-in example</span>
-              <span className="mt-1 block whitespace-pre-line leading-relaxed">{DAILY_CHECK_IN_EXAMPLE}</span>
-            </button>
-            {quickPrompts.length > 0 && (
-              <div className="mt-4 flex flex-wrap gap-2">
-                {quickPrompts.map((prompt, index) => (
-                  <button
-                    key={`${prompt}-${index}`}
-                    onClick={() => onQuickPrompt(prompt)}
-                    disabled={!ready}
-                    className="max-w-full rounded-full border border-brand-200 bg-brand-50 px-3 py-1.5 text-left text-xs text-brand-800 transition hover:bg-brand-100 disabled:opacity-50"
-                  >
-                    <span className="line-clamp-2">{prompt}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-        {offerToday && messages.length === 0 && !loading && (
-          <div className="flex gap-3" aria-live="polite">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-100 text-brand-700" aria-hidden="true">
-              <Bot className="h-4 w-4" />
-            </div>
-            <div className="min-w-0 max-w-[85%]">
-              <p id="today-status-question" className="rounded-2xl rounded-bl-xs bg-slate-100 px-4 py-3 text-sm leading-relaxed text-slate-800">
-                Would you like to fill out today’s Daily Status?
-              </p>
-              <div role="group" aria-labelledby="today-status-question" className="mt-2 flex flex-col items-start gap-2">
-                <button
-                  type="button"
-                  disabled={checkingToday}
-                  onClick={() => {
-                    onStartTodayStatus();
-                    inputRef.current?.focus();
-                  }}
-                  className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-2 text-sm font-medium text-brand-800 hover:bg-brand-100 disabled:opacity-50"
-                >
-                  Yes, use today
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeclinedToday(true);
-                    inputRef.current?.focus();
-                  }}
-                  className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  No, choose another date
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-        {messages.length === 0 && !loading && formId !== "checkin" && !offerToday && (
-          <div className="pt-4 sm:pt-8 max-w-md mx-auto">
-            <h3 id="chat-opening-question" aria-live="polite" className="text-lg font-semibold text-slate-800">{openingQuestion}</h3>
-            <p className="mt-1 text-sm leading-6 text-slate-500">Share what you have. I’ll ask for any missing details.</p>
           </div>
         )}
         {messages.map((msg, index) => {
@@ -188,6 +124,60 @@ export default function ChatPanel({
           );
         })}
 
+        {showCheckinSuggestions && (
+          <div className="pt-4 sm:pt-8 max-w-md mx-auto">
+            <h3 className="text-lg font-semibold text-slate-800">
+              {checkinPrompt ? "Suggested Daily Check-in" : "Start your Daily Check-in"}
+            </h3>
+            <p className="mt-1 text-sm leading-6 text-slate-500">
+              {checkinPrompt ? "Choose a plan to load it into the editable preview." : "Enter your projects and tasks to get started."}{" "}
+              Billable hours default to planned hours (use <span className="font-mono text-brand-700 bg-brand-50 px-1 py-0.5 rounded">NB</span> or <span className="font-mono text-brand-700 bg-brand-50 px-1 py-0.5 rounded">billable 0</span> for non-billable, or <span className="font-mono text-brand-700 bg-brand-50 px-1 py-0.5 rounded">EB</span> for equivalent billable).
+            </p>
+            {checkinSuggestions.loading && (
+              <p className="mt-3 text-xs text-slate-500" role="status">Generating suggestions from your recent Daily Check-ins…</p>
+            )}
+            {checkinSuggestions.error && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                <p role="status">{checkinSuggestions.error.message}</p>
+                {checkinSuggestions.error.action === "retry" && (
+                  <button type="button" onClick={checkinSuggestions.retry} className="font-semibold text-brand-700 hover:underline">Try again</button>
+                )}
+                {checkinSuggestions.error.action === "settings" && (
+                  <button type="button" onClick={onOpenSettings} className="font-semibold text-brand-700 hover:underline">Open AI settings</button>
+                )}
+              </div>
+            )}
+            {!checkinPrompt && (
+              <p className="mt-3 text-xs text-slate-500">AI suggestions appear after you save a Daily Check-in.</p>
+            )}
+            {checkinPrompt && (
+              <button
+                type="button"
+                aria-label={checkinPromptLabel}
+                onClick={() => onApplyCheckinDraft(checkinDraft)}
+                className="mt-4 w-full rounded-xl border border-brand-200 bg-brand-50 p-3 text-left text-xs text-brand-900 transition hover:bg-brand-100"
+              >
+                <span className="block font-semibold">{checkinPromptLabel}</span>
+                <span className="mt-1 block whitespace-pre-wrap break-words leading-relaxed">{checkinPrompt}</span>
+              </button>
+            )}
+            {checkinOptions.length > 0 && (
+              <div className="mt-4 flex flex-wrap gap-2">
+                {checkinOptions.map(({ label, prompt, draft }, index) => (
+                  <button
+                    type="button"
+                    key={`${label}-${index}`}
+                    onClick={() => draft ? onApplyCheckinDraft(draft) : draftPrompt(prompt)}
+                    className="max-w-full rounded-full border border-brand-200 bg-brand-50 px-3 py-1.5 text-left text-xs text-brand-800 transition hover:bg-brand-100"
+                  >
+                    <span className="line-clamp-2">{label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {loading && (
           <div className="flex gap-3 justify-start">
             <div className="w-8 h-8 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center flex-shrink-0">
@@ -211,11 +201,12 @@ export default function ChatPanel({
           ref={inputRef}
           rows={3}
           aria-label="Message"
+          enterKeyHint="send"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={formId === "checkin"
-            ? "e.g. File AI 5h UI tasks, Learning 3:30 NB study AI workflows"
+            ? "Enter your projects, tasks, and planned hours…"
             : formId === "status"
               ? statusDate ? "Enter your completed work and hours…" : "Enter the status date, completed work, and hours…"
               : "Enter the leave request details…"}
@@ -224,7 +215,7 @@ export default function ChatPanel({
         <button
           type="submit"
           aria-label="Send message"
-          title="Send message (Ctrl or ⌘ + Enter)"
+          title="Enter to send. Shift+Enter for a new line."
           disabled={!input.trim() || loading || !ready}
           className="p-2.5 rounded-xl bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-40 transition shadow-xs flex items-center justify-center shrink-0"
         >

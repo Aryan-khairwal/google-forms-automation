@@ -38,15 +38,14 @@ async function selectOption(page, questionTitle, optionLabel) {
   await option.waitFor({ state: "visible" });
   await option.click();
 
-  // Brief pause to allow Google Forms to register the click and update
-  await page.waitForTimeout(300);
-
-  // If the dropdown remains open (for instance, when the selected option
-  // was already pre-selected by Google Forms autosave), dismiss it with Escape
-  // so it does not stay open and overlay/block the subsequent inputs.
-  if ((await listbox.getAttribute("aria-expanded")) === "true") {
+  const expanded = listbox.and(page.locator('[aria-expanded="true"]'));
+  try {
+    await expanded.waitFor({ state: "hidden", timeout: 300 });
+  } catch (error) {
+    if (error.name !== "TimeoutError") throw error;
+    // Selecting an autosaved option can leave the Google Forms dropdown open.
     await page.keyboard.press("Escape");
-    await page.waitForTimeout(200);
+    await expanded.waitFor({ state: "hidden", timeout: 2_000 });
   }
 }
 

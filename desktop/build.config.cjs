@@ -1,7 +1,4 @@
 const path = require("node:path");
-const { chromium } = require("playwright");
-
-const browserDirectory = path.dirname(path.dirname(chromium.executablePath()));
 
 module.exports = {
   appId: "com.googleformsassistant.desktop",
@@ -29,12 +26,9 @@ module.exports = {
     "src/**/*.mjs",
     "src/config/*.json"
   ],
-  extraResources: [
-    { from: browserDirectory, to: `playwright-browsers/${path.basename(browserDirectory)}` }
-  ],
   linux: { category: "Office", icon: "assets/branding/autoform-icon.png", syncDesktopName: true },
   win: { icon: "assets/branding/autoform-icon.png" },
-  nsis: { perMachine: false },
+  nsis: { perMachine: false, include: path.join(__dirname, "installer.nsh") },
   deb: {
     compression: "zst",
     maintainer: "AutoForm <local@localhost>",

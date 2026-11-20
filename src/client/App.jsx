@@ -6,8 +6,11 @@ import FormPreview from "./components/FormPreview";
 import OtherFormPreview from "./components/OtherFormPreview";
 import SettingsModal from "./components/SettingsModal";
 import useConversationHistory from "./useConversationHistory";
+import useCheckinSuggestions from "./useCheckinSuggestions";
 import formTemplates from "../config/formTemplates.json";
+import { maxProjects, suggestionHistoryLimit } from "../config/dayPlan.json";
 import { localDate } from "../utils/localDate.mjs";
+import { normalizeTaskText } from "../utils/normalizeTaskText.mjs";
 import { durationSeconds } from "../utils/statusHours.mjs";
 import { statusProjectsFromCheckin } from "../utils/statusFromCheckin.mjs";
 import evolvanLogo from "../../assets/branding/evolvan-logo-dark.svg?no-inline";
@@ -16,20 +19,45 @@ const DESKTOP_HISTORY = "(min-width: 1280px)";
 const EMPTY_MESSAGES = [];
 const EMPTY_STATUS = { projects: [{}] };
 const EMPTY_LEAVE = {};
+const LEGACY_PROMPTS = new Set([
+  "File AI 5:30 UI enhancements, AI Bid 3 hrs EB MCP integration",
+  "File AI 5h frontend tasks, Learning 3:30 NB explore AI workflows"
+]);
 
-function hasSavedWork(chat, today) {
-  const data = chat.formData;
-  const type = chat.formId ?? "checkin";
-  if (type === "status") {
-    if (!data?.date) return false;
-  } else if (type !== "checkin" || localDate(new Date(chat.updatedAt)) !== today) {
-    return false;
-  }
+function asksForCheckinSuggestion(text) {
+  const request = text.trim().replace(/[.!?]+$/, "").toLowerCase();
+  return /^(?:hi|hello|hey|good morning|good afternoon|good evening)$/.test(request) ||
+    /^(?:please\s+)?(?:suggest|show me|recommend)\s+(?:(?:a|my|today's)\s+)?(?:day plan|plan|daily check-?in)(?:\s+for today)?$/.test(request) ||
+    /^same as (?:yesterday|(?:my |the )?last (?:daily )?check-?in)$/.test(request);
+}
 
-  const hoursField = type === "status" ? "spent" : "planned";
-  return Array.isArray(data?.projects) && data.projects.length > 0 && data.projects.every((project) => (
-    project?.name && typeof project.tasks === "string" && project.tasks.trim() && durationSeconds(project[hoursField]) !== null
+function hasCheckinProjects(projects) {
+  return Array.isArray(projects) && projects.length > 0 && projects.length <= maxProjects && projects.every((project) => (
+    typeof project?.name === "string" && project.name.trim() &&
+    typeof project.tasks === "string" && project.tasks.trim() && durationSeconds(project.planned) !== null
   ));
+}
+
+function checkinDraft(defaults, { totalWork, projects }, suggestedTasks) {
+  return {
+    ...defaults,
+    totalWork: durationSeconds(totalWork) === null ? defaults?.totalWork : totalWork,
+    projects: projects.map(({ name, planned, billable, ebhEquivalent, tasks }, index) => ({
+      name: name.trim(), planned, billable: billable === "" || durationSeconds(billable) !== null ? billable : null,
+      ebhEquivalent: Boolean(ebhEquivalent), tasks: normalizeTaskText(suggestedTasks?.[index] ?? tasks.trim())
+    }))
+  };
+}
+
+function checkinPrompt({ totalWork, projects }) {
+  const lines = durationSeconds(totalWork) === null ? [] : [`Total work ${totalWork}.`];
+  for (const [index, { name, planned, billable, ebhEquivalent, tasks }] of projects.entries()) {
+    const billing = durationSeconds(billable) === null ? "" : `, ${billable} billable`;
+    const blankBilling = billable === "" ? " Leave billable hours blank." : "";
+    const equivalentBilling = ebhEquivalent ? " Mark as equivalent billable (EB)." : "";
+    lines.push(`Project ${index + 1}: ${name}, ${planned} planned${billing}.${blankBilling}${equivalentBilling}\n${tasks}`);
+  }
+  return lines.join("\n");
 }
 
 export default function App() {
@@ -47,11 +75,8 @@ export default function App() {
 
   const [quickPrompts, setQuickPrompts] = useState(() => {
     try {
-      const saved = localStorage.getItem("checkin-quick-prompts");
-      return saved ? JSON.parse(saved) : [
-        "File AI 5:30 UI enhancements, AI Bid 3 hrs EB MCP integration",
-        "File AI 5h frontend tasks, Learning 3:30 NB explore AI workflows"
-      ];
+      const saved = JSON.parse(localStorage.getItem("checkin-quick-prompts"));
+      return Array.isArray(saved) ? saved.filter((prompt) => typeof prompt === "string" && prompt.trim() && !LEGACY_PROMPTS.has(prompt)) : [];
     } catch {
       return [];
     }
@@ -61,13 +86,46 @@ export default function App() {
   const pendingRequests = useRef(new Set());
   const loadingChat = pendingChats.includes(activeId);
   const [defaultFormData, setDefaultFormData] = useState(null);
-  const formData = activeChat?.formData ?? (formId === "checkin" ? defaultFormData : formId === "status" ? EMPTY_STATUS : EMPTY_LEAVE);
   const [checkinReceipt, setCheckinReceipt] = useState(null);
-  const canOfferToday = formId === "status" && !formData.date && messages.length === 0;
   const [autoSubmit, setAutoSubmit] = useState(false);
   const [runningAutomation, setRunningAutomation] = useState(false);
   const [automation, setAutomation] = useState({ chatId: null, logs: [] });
   const [toast, setToast] = useState(null);
+  const today = localDate(new Date());
+  const savedCheckins = history.conversations.filter((chat) => (
+    chat.id !== activeId && (chat.formId ?? "checkin") === "checkin" && hasCheckinProjects(chat.formData?.projects)
+  ));
+  const newStatus = formId === "status" && !activeChat?.formData && messages.length === 0;
+  const todayReceipt = checkinReceipt?.chatId === activeId && checkinReceipt.date === today ? checkinReceipt : null;
+  const todayCheckin = newStatus ? savedCheckins.find((chat) => (
+    (chat.checkinDate ?? localDate(new Date(chat.updatedAt))) === today
+  )) : null;
+  const statusSource = hasCheckinProjects(todayReceipt?.projects) ? todayReceipt.projects : todayCheckin?.formData.projects;
+  const suggestedStatus = newStatus && statusSource
+    ? { date: today, projects: statusProjectsFromCheckin(statusSource), sourceCheckinDate: today }
+    : null;
+  const formData = activeChat?.formData ?? (
+    formId === "checkin" ? defaultFormData : formId === "status" ? suggestedStatus ?? EMPTY_STATUS : EMPTY_LEAVE
+  );
+  const showCheckinSuggestions = formId === "checkin" && !activeChat?.formData && !loadingChat &&
+    messages.every((message) => message.role === "user" && message.localOnly);
+  const recentCheckins = showCheckinSuggestions
+    ? savedCheckins.slice(0, suggestionHistoryLimit).map((chat) => chat.formData)
+    : [];
+  const checkinSuggestions = useCheckinSuggestions({
+    enabled: showCheckinSuggestions && activeProvider?.hasApiKey,
+    provider: config?.provider,
+    model: activeProvider?.model,
+    date: today,
+    history: recentCheckins
+  });
+  const lastCheckin = recentCheckins[0];
+  const suggestedPlan = checkinSuggestions.suggestions;
+  const starterDraft = lastCheckin ? checkinDraft(defaultFormData, lastCheckin, suggestedPlan?.planTasks) : null;
+  const starterPrompt = starterDraft ? checkinPrompt(starterDraft) : null;
+  const starterOptions = suggestedPlan
+    ? suggestedPlan.quickPrompts.map(({ label, tasks }) => ({ label, draft: checkinDraft(defaultFormData, lastCheckin, tasks) }))
+    : quickPrompts.map((prompt) => ({ label: prompt, prompt }));
 
   // Fetch initial config
   const fetchConfig = async () => {
@@ -94,7 +152,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!canOfferToday) return;
+    if (!newStatus) return;
     const controller = new AbortController();
     fetch("/api/checkin/today", { signal: controller.signal })
       .then((response) => response.ok ? response.json() : null)
@@ -103,7 +161,7 @@ export default function App() {
         if (!controller.signal.aborted) setCheckinReceipt({ ...receipt, chatId: activeId });
       });
     return () => controller.abort();
-  }, [activeId, canOfferToday]);
+  }, [activeId, newStatus]);
 
   useEffect(() => {
     try {
@@ -129,54 +187,52 @@ export default function App() {
     changeConversation(history.newConversation);
   };
 
-  const today = localDate(new Date());
-  const todayReceipt = checkinReceipt?.chatId === activeId && checkinReceipt.date === today ? checkinReceipt : null;
-  const todayOffer = canOfferToday && (
-    todayReceipt || history.conversations.some((chat) => chat.id !== activeId && hasSavedWork(chat, today))
-  ) ? today : null;
-
-  const startTodayStatus = () => {
-    if (!todayOffer || checkinReceipt?.chatId !== activeId) return;
-    const savedCheckin = history.conversations.find((chat) => (
-      (chat.formId ?? "checkin") === "checkin" && hasSavedWork(chat, today)
-    ));
-    const checkinProjects = todayReceipt?.projects?.length ? todayReceipt.projects : savedCheckin?.formData.projects;
-
-    history.updateConversation(activeId, (chat) => {
-      const draft = chat.formData ?? EMPTY_STATUS;
-      if (chat.messages.length || draft.date) return chat;
-      const hasProjectEdits = draft.projects?.some((project) => project && Object.values(project).some(Boolean));
-      const imported = checkinProjects?.length > 0 && !hasProjectEdits;
-      const projects = imported ? statusProjectsFromCheckin(checkinProjects) : draft.projects;
-      return {
-        ...chat,
-        formId: "status",
-        formData: { ...draft, date: todayOffer, projects },
-        messages: [...chat.messages, {
-          role: "assistant",
-          localOnly: true,
-          content: imported
-            ? "I used the planned tasks and hours from today’s Daily Check-in. Please review what you completed and the hours you actually worked or billed. What changed?"
-            : "Today’s date is set. What work did you complete, and how much time did you spend?"
-        }]
-      };
+  const applyCheckinDraft = (draft) => {
+    history.updateConversation(activeId, (chat) => chat.formData ? chat : {
+      ...chat,
+      formId: "checkin",
+      formData: draft,
+      messages: [...chat.messages, {
+        role: "assistant",
+        localOnly: true,
+        content: "Your draft is ready in the preview. Edit it there or tell me what changed."
+      }]
     }, true);
+  };
+
+  const savePreview = (updated) => {
+    let next = updated;
+    if (formId === "status" && formData.sourceCheckinDate && updated.date !== formData.date) {
+      next = suggestedStatus ? { ...EMPTY_STATUS, date: updated.date } : { ...updated, sourceCheckinDate: undefined };
+    }
+    history.updateConversation(activeId, (chat) => ({ ...chat, formId, formData: next }), true);
   };
 
   const handleSendMessage = async (userText) => {
     const chatId = activeId;
     if (!activeProvider || pendingRequests.current.has(chatId)) return;
+
+    const userMessage = { role: "user", content: userText };
+    if (lastCheckin && asksForCheckinSuggestion(userText)) {
+      history.updateConversation(chatId, (previous) => ({
+        ...previous,
+        formId,
+        messages: [...previous.messages, { ...userMessage, localOnly: true }]
+      }), true);
+      return;
+    }
+
     if (!activeProvider.hasApiKey) {
       setIsSettingsOpen(true);
       return;
     }
 
-    const userMessage = { role: "user", content: userText };
     pendingRequests.current.add(chatId);
     setPendingChats((previous) => [...previous, chatId]);
     const chat = history.updateConversation(chatId, (previous) => ({
       ...previous,
       formId,
+      formData: previous.formData ?? suggestedStatus,
       messages: [...previous.messages, userMessage]
     }), true);
 
@@ -201,7 +257,9 @@ export default function App() {
 
       history.updateConversation(chatId, (previous) => ({
         ...previous,
-        formData: data.formData || previous.formData,
+        formData: data.formData?.date && data.formData.date === previous.formData?.sourceCheckinDate
+          ? { ...data.formData, sourceCheckinDate: previous.formData.sourceCheckinDate }
+          : data.formData || previous.formData,
         messages: [...previous.messages, {
           role: "assistant",
           content: (data.needsClarification && data.clarificationQuestion) || data.message || "Form preview updated.",
@@ -226,6 +284,7 @@ export default function App() {
   // Handle running Playwright automation
   const handleRunAutomation = async () => {
     if (!formData || runningAutomation) return;
+    if (suggestedStatus) savePreview(suggestedStatus);
     const chatId = activeId;
     setRunningAutomation(true);
     setAutomation({ chatId, logs: ["[Triggered] Launching Playwright automation..."] });
@@ -351,11 +410,15 @@ export default function App() {
               loading={loadingChat}
               ready={Boolean(activeProvider?.hasApiKey)}
               statusDate={formId === "status" ? formData.date : undefined}
-              todayOffer={todayOffer}
-              checkingToday={canOfferToday && checkinReceipt?.chatId !== activeId}
-              onStartTodayStatus={startTodayStatus}
-              onQuickPrompt={handleSendMessage}
-              quickPrompts={formId === "checkin" ? quickPrompts : []}
+              statusFromCheckin={formId === "status" && Boolean(formData.sourceCheckinDate)}
+              showCheckinSuggestions={showCheckinSuggestions}
+              checkinPrompt={starterPrompt}
+              checkinDraft={starterDraft}
+              onApplyCheckinDraft={applyCheckinDraft}
+              checkinOptions={starterOptions}
+              generatedCheckin={Boolean(suggestedPlan)}
+              checkinSuggestions={checkinSuggestions}
+              onOpenSettings={() => setIsSettingsOpen(true)}
               formSelector={
                 <label className="mb-1 block text-xs font-medium text-slate-600">
                   <span className="sr-only">Form to fill</span>
@@ -377,9 +440,8 @@ export default function App() {
             <Preview
               formId={formId}
               formData={formData}
-              onUpdateFormData={(updated) => {
-                history.updateConversation(activeId, (chat) => ({ ...chat, formId, formData: updated }), true);
-              }}
+              onUpdateFormData={savePreview}
+              onStartBlankStatus={suggestedStatus ? () => savePreview(EMPTY_STATUS) : undefined}
               onRunAutomation={handleRunAutomation}
               running={runningAutomation}
               autoSubmit={autoSubmit}
@@ -401,6 +463,7 @@ export default function App() {
           onQuickPromptsChange={setQuickPrompts}
           onSave={({ provider, providers }) => {
             setConfig((prev) => ({ ...prev, provider, providers }));
+            if (checkinSuggestions.error) checkinSuggestions.retry();
             setIsSettingsOpen(false);
             showToast("success", `${providers[provider].label} is active.`);
           }}

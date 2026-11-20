@@ -1,3 +1,5 @@
 {
-  "maxProjects": 4
+  "maxProjects": 4,
+  "suggestionHistoryLimit": 3,
+  "suggestionTaskLimit": 1500
 }

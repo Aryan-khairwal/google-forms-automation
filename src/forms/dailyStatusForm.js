@@ -1,7 +1,7 @@
 const { status } = require("../config/formTemplates.json");
 const { getQuestion } = require("../utils/getQuestion");
 const { fillTime } = require("../utils/fillTime");
-const { normalizeTaskText } = require("../utils/normalizeTaskText");
+const { normalizeTaskText } = require("../utils/normalizeTaskText.mjs");
 const { FULL_DAY_SECONDS, totalSpentSeconds } = require("../utils/statusHours.mjs");
 const { maxProjects } = require("../config/dayPlan.json");
 const { getStatusValidationError } = require("./formValidation");

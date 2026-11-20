@@ -223,7 +223,7 @@ export default function FormPreview({
         autoSubmit={autoSubmit}
         onToggleAutoSubmit={onToggleAutoSubmit}
         disabled={projects.length === 0 || projects.length > maxProjects}
-        buttonLabel="Confirm & Fill Day Plan with Playwright"
+        buttonLabel="Fill Daily Check-in"
       />
     </div>
   );

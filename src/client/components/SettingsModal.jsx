@@ -198,9 +198,9 @@ export default function SettingsModal({ onClose, activeProvider, providers, onSa
           <div className="border-t border-slate-100 pt-4">
             <div className="flex items-center gap-2 mb-1.5">
               <Sparkles className="w-4 h-4 text-brand-600" />
-              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">Chat hints</label>
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">Saved prompts</label>
             </div>
-            <p className="text-xs text-slate-400 mb-3">These small suggestion pills appear before the first message.</p>
+            <p className="text-xs text-slate-400 mb-3">Your saved prompts are available when AI suggestions are unavailable.</p>
             <div className="space-y-2 mb-3">
               {quickPrompts.map((prompt, index) => (
                 <div key={`${prompt}-${index}`} className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">

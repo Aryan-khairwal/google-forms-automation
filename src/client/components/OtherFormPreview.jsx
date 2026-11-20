@@ -2,7 +2,7 @@ import React from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { status, leave } from "../../config/formTemplates.json";
 import { maxProjects } from "../../config/dayPlan.json";
-import { FULL_DAY_SECONDS, totalSpentSeconds, formatDuration } from "../../utils/statusHours.mjs";
+import { FULL_DAY_SECONDS, durationSeconds, totalSpentSeconds, formatDuration, needsBillingReason } from "../../utils/statusHours.mjs";
 import { withLeaveDefaults } from "../../utils/leaveDefaults.mjs";
 import { AutomationActions, AutomationLogs } from "./AutomationControls";
 
@@ -63,7 +63,10 @@ function StatusFields({ data, update, availableProjects }) {
           { id: "spent", label: "Hours spent (HH:MM)", required: true },
           { id: "billed", label: "Hours billed (HH:MM)", required: index === 0 },
           { id: "equivalent", label: "Equivalent billable hours (HH:MM)" },
-          { id: "reason", label: "Reason if spent and billed differ by more than 10 minutes", type: "textarea" }
+          {
+            id: "reason", label: "Reason if spent and billed differ by more than 10 minutes", type: "textarea",
+            required: needsBillingReason(durationSeconds(project.spent), durationSeconds(project.billed))
+          }
         ];
         return (
           <fieldset key={index} className="grid gap-3 rounded-xl border border-slate-200 p-3 sm:grid-cols-2">
@@ -104,7 +107,7 @@ function StatusFields({ data, update, availableProjects }) {
   );
 }
 
-export default function OtherFormPreview({ formId, formData, availableProjects, onUpdateFormData, logs, ...actions }) {
+export default function OtherFormPreview({ formId, formData, availableProjects, onUpdateFormData, onStartBlankStatus, logs, ...actions }) {
   const isLeave = formId === "leave";
   const template = isLeave ? leave : status;
   const preview = isLeave ? withLeaveDefaults(formData) : formData;
@@ -112,9 +115,18 @@ export default function OtherFormPreview({ formId, formData, availableProjects, 
 
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <div className="border-b border-slate-100 bg-slate-50/50 px-5 py-4">
-        <h2 className="text-sm font-bold text-slate-800">{template.label} preview</h2>
-        <p className="mt-1 text-xs text-slate-500">Review and edit these answers before filling the form.</p>
+      <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/50 px-5 py-4">
+        <div>
+          <h2 className="text-sm font-bold text-slate-800">{template.label} preview</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            {formData.sourceCheckinDate ? "Review the completed work and actual hours before filling." : "Review and edit these answers before filling the form."}
+          </p>
+        </div>
+        {onStartBlankStatus && (
+          <button type="button" onClick={onStartBlankStatus} className="shrink-0 text-xs font-semibold text-brand-700 hover:underline">
+            Start blank
+          </button>
+        )}
       </div>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
         {isLeave ? (
@@ -131,7 +143,7 @@ export default function OtherFormPreview({ formId, formData, availableProjects, 
       </div>
       <AutomationActions
         {...actions}
-        disabled={!isLeave && !formData.projects?.length}
+        disabled={!isLeave && (!formData.date || !formData.projects?.some((project) => project.name))}
         onToggleAutoSubmit={isLeave ? undefined : actions.onToggleAutoSubmit}
         buttonLabel={isLeave ? "Fill Leave Application for review" : "Fill Daily Status"}
       />

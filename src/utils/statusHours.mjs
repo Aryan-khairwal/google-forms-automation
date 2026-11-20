@@ -12,6 +12,10 @@ export function totalSpentSeconds(projects) {
   return durations.includes(null) ? null : durations.reduce((sum, duration) => sum + duration, 0);
 }
 
+export function needsBillingReason(spent, billed) {
+  return spent !== null && billed !== null && Math.abs(spent - billed) > 10 * 60;
+}
+
 export function formatDuration(seconds) {
   const parts = [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60)];
   if (seconds % 60) parts.push(seconds % 60);

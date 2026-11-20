@@ -1,6 +1,6 @@
 const { getQuestion } = require("../utils/getQuestion");
 const { fillTime } = require("../utils/fillTime");
-const { normalizeTaskText } = require("../utils/normalizeTaskText");
+const { normalizeTaskText } = require("../utils/normalizeTaskText.mjs");
 const { maxProjects } = require("../config/dayPlan.json");
 
 const { ensureAriaChecked, selectOption, advanceToSection, confirmEmail, finishForm } = require("./googleFormControls");

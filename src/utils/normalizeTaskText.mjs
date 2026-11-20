@@ -1,4 +1,4 @@
-function normalizeTaskText(text) {
+export function normalizeTaskText(text) {
   if (typeof text !== "string") return "";
   if (text.includes("\n") || !text.includes("\\n")) return text;
 
@@ -7,5 +7,3 @@ function normalizeTaskText(text) {
   const headings = lines.filter((line) => /^[^:\r\n]+:[ \t]*-?[ \t]*$/.test(line));
   return headings.length >= 2 ? lines.join("\n") : text;
 }
-
-module.exports = { normalizeTaskText };

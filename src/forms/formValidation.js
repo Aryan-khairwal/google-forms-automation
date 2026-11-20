@@ -1,7 +1,7 @@
 const { status, leave } = require("../config/formTemplates.json");
 const projects = require("../config/projects.json");
 const { maxProjects } = require("../config/dayPlan.json");
-const { FULL_DAY_SECONDS, durationSeconds, totalSpentSeconds } = require("../utils/statusHours.mjs");
+const { FULL_DAY_SECONDS, durationSeconds, totalSpentSeconds, needsBillingReason } = require("../utils/statusHours.mjs");
 const { withLeaveDefaults } = require("../utils/leaveDefaults.mjs");
 
 function isDate(value) {
@@ -61,7 +61,7 @@ function getStatusValidationError(data) {
     if (project.equivalent != null && project.equivalent !== "" && durationSeconds(project.equivalent) === null) {
       return `How many equivalent billable hours should I enter for ${label}?`;
     }
-    if (billed !== null && Math.abs(spent - billed) > 600 && !hasText(project.reason)) {
+    if (needsBillingReason(spent, billed) && !hasText(project.reason)) {
       return `Why do hours spent and hours billed differ by more than 10 minutes for ${label}?`;
     }
   }

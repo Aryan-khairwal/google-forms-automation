@@ -11,8 +11,10 @@ const { fillDailyCheckin } = require("./forms/dailyCheckinForm");
 const { fillDailyStatus } = require("./forms/dailyStatusForm");
 const { fillLeaveApplication } = require("./forms/leaveApplicationForm");
 const { getCheckinQuestion, getStatusValidationError, getLeaveValidationError } = require("./forms/formValidation");
-const { processUserMessage, testProviderApiKey, AVAILABLE_PROJECTS, DEFAULT_CONFIG } = require("./agent/formAgent");
+const { processUserMessage, generateCheckinSuggestions, testProviderApiKey, AVAILABLE_PROJECTS, DEFAULT_CONFIG } = require("./agent/formAgent");
 const { PROVIDERS, getActiveProvider, getApiKey, getModel, getPublicSettings } = require("./config/aiProviders");
+const { maxProjects, suggestionHistoryLimit, suggestionTaskLimit } = require("./config/dayPlan.json");
+const { normalizeTaskText } = require("./utils/normalizeTaskText.mjs");
 
 const app = express();
 const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/;
@@ -67,6 +69,57 @@ app.get("/api/checkin/today", (req, res) => {
     res.json(getTodayCheckin());
   } catch {
     res.status(500).json({ error: "Could not read today's Daily Check-in submission." });
+  }
+});
+
+function checkinSuggestionFailure(error, providerLabel) {
+  if (error.name === "TimeoutError" || error.name === "AbortError") {
+    return { status: 504, message: `${providerLabel} took too long to generate suggestions.`, action: "retry" };
+  }
+  if (error.code === "billing_limit") {
+    return { status: 429, message: `${providerLabel} reached an API billing or usage limit. Check your provider account or select another provider.`, action: "settings" };
+  }
+  if (error.status === 429) {
+    return { status: 429, message: `${providerLabel} is limiting requests. Try again in a moment.`, action: "retry" };
+  }
+  if ([400, 401, 403, 404].includes(error.status)) {
+    const detail = error.status === 401 ? "Check your API key." : "Check the model name and API key access.";
+    return { status: 502, message: `${providerLabel} rejected the suggestion request. ${detail}`, action: "settings" };
+  }
+  if (error.code === "invalid_suggestions" || error instanceof SyntaxError) {
+    return { status: 502, message: `${providerLabel} returned an incomplete suggestion.`, action: "retry" };
+  }
+  return { status: 502, message: `${providerLabel} couldn’t generate suggestions right now.`, action: "retry" };
+}
+
+app.post("/api/checkin/suggestions", async (req, res) => {
+  const { history, provider = getActiveProvider(), model } = req.body || {};
+  res.set("Cache-Control", "no-store");
+  const settingsError = validateProviderSettings(provider, "", model);
+  if (settingsError) return res.status(400).json({ error: settingsError, action: "settings" });
+
+  if (!Array.isArray(history) || history.length === 0 || history.length > suggestionHistoryLimit || history.some((checkin) => (
+    !Array.isArray(checkin?.projects) || checkin.projects.length === 0 || checkin.projects.length > maxProjects ||
+    checkin.projects.some((project) => (
+      typeof project?.name !== "string" || !project.name.trim() || project.name.length > 120 ||
+      typeof project.tasks !== "string" || !project.tasks.trim() || project.tasks.length > suggestionTaskLimit
+    ))
+  ))) {
+    return res.status(400).json({ error: "The saved check-in is missing usable projects or tasks for suggestions.", action: "none" });
+  }
+
+  const context = history.map(({ projects }) => ({
+    projects: projects.map(({ name, tasks }) => ({ name: name.trim(), tasks: normalizeTaskText(tasks.trim()) }))
+  }));
+  const controller = new AbortController();
+  res.once("close", () => { if (!res.writableEnded) controller.abort(); });
+  try {
+    const suggestions = await generateCheckinSuggestions(context, provider, model, controller.signal);
+    if (!controller.signal.aborted) res.json(suggestions);
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    const { status, message, action } = checkinSuggestionFailure(error, PROVIDERS[provider].label);
+    res.status(status).json({ error: message, action });
   }
 });
 
@@ -236,6 +289,7 @@ app.post("/api/fill-form", async (req, res) => {
   let context;
   let submitted = false;
   try {
+    await app.locals.prepareBrowser?.(addLog);
     context = await createBrowserContext();
     const page = context.pages()[0] || (await context.newPage());
 
@@ -286,8 +340,9 @@ if (fs.existsSync(distPath)) {
   });
 }
 
-function startServer({ port = Number(process.env.PORT || 3001), desktopToken } = {}) {
+function startServer({ port = Number(process.env.PORT || 3001), desktopToken, prepareBrowser } = {}) {
   app.locals.desktopToken = desktopToken;
+  app.locals.prepareBrowser = prepareBrowser;
   return new Promise((resolve, reject) => {
     const server = app.listen(port, "127.0.0.1", (error) => {
       if (error) return reject(error);

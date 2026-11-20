@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { processUserMessage } = require("../src/agent/formAgent");
-const { normalizeTaskText } = require("../src/utils/normalizeTaskText");
+const { normalizeTaskText } = require("../src/utils/normalizeTaskText.mjs");
 
 test("both providers receive the edited preview and instructions for grouped Project 4 tasks", async (t) => {
   const projects = ["CultBooking.com", "Restro Automation", "Aimantis", "Giga"].map((name) => ({
