@@ -7,6 +7,7 @@ const { statusBilledHours } = require("../utils/statusHours.mjs");
 const { maxProjects, suggestionTaskLimit } = require("../config/dayPlan.json");
 const { status, leave } = require("../config/formTemplates.json");
 const { getCheckinQuestion, getStatusValidationError, getLeaveValidationError } = require("../forms/formValidation");
+const { trackAiRequest } = require("./aiUsage");
 
 const AVAILABLE_PROJECTS = require("../config/projects.json");
 
@@ -208,6 +209,7 @@ async function readProviderResponse(response, provider) {
 
   const error = new Error("Provider request failed");
   error.status = response.status;
+  error.upstreamStatus = response.status;
   if (provider === "gemini" && [400, 403].includes(response.status)) {
     const payload = await response.json().catch(() => null);
     const details = payload?.error?.details;
@@ -224,26 +226,29 @@ async function readProviderResponse(response, provider) {
   throw error;
 }
 
-async function requestOpenAi(apiKey, request, timeoutMs = 60_000, signal) {
+async function requestOpenAi(apiKey, request, { timeoutMs = 60_000, signal, recordUsage, feature, formId }) {
   const timeout = AbortSignal.timeout(timeoutMs);
-  const response = await fetch("https://api.openai.com/v1/responses", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
-    body: JSON.stringify({ ...request, store: false })
+  return trackAiRequest(recordUsage, { provider: "openai", model: request.model, feature, formId }, async () => {
+    const response = await fetch("https://api.openai.com/v1/responses", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+      body: JSON.stringify({ ...request, store: false })
+    });
+    return readProviderResponse(response, "openai");
   });
-  return readProviderResponse(response, "openai");
 }
 
-async function testProviderApiKey(provider, apiKey, modelName) {
+async function testProviderApiKey(provider, apiKey, modelName, recordUsage) {
   const timeoutMs = 20_000;
+  const feature = "key_test";
 
   if (provider === "openai") {
     const data = await requestOpenAi(apiKey, {
       model: modelName,
       input: "Reply with OK.",
       max_output_tokens: 32
-    }, timeoutMs);
+    }, { timeoutMs, feature, recordUsage });
     if (data.status !== "completed" &&
         !(data.status === "incomplete" && data.incomplete_details?.reason === "max_output_tokens")) {
       throw new Error("OpenAI did not complete the test");
@@ -251,22 +256,24 @@ async function testProviderApiKey(provider, apiKey, modelName) {
     return;
   }
 
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}`,
-    {
-      method: "GET",
-      headers: { "x-goog-api-key": apiKey },
-      redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs)
-    }
-  );
-  const data = await readProviderResponse(response, "gemini");
+  const data = await trackAiRequest(recordUsage, { provider, model: modelName, feature }, async () => {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}`,
+      {
+        method: "GET",
+        headers: { "x-goog-api-key": apiKey },
+        redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs)
+      }
+    );
+    return readProviderResponse(response, "gemini");
+  });
   if (typeof data?.name !== "string" || !data.name.startsWith("models/")) {
     throw new Error("Gemini did not return model information");
   }
 }
 
-async function getOpenAiResponse(messages, apiKey, modelName, agent, signal) {
+async function getOpenAiResponse(messages, apiKey, modelName, agent, options) {
   const reasoning = agent === checkinSuggestionsAgent && modelName === "gpt-5-mini" ? { effort: "low" } : undefined;
   const data = await requestOpenAi(apiKey, {
     model: modelName,
@@ -274,7 +281,7 @@ async function getOpenAiResponse(messages, apiKey, modelName, agent, signal) {
     input: messages,
     reasoning,
     text: { format: { type: "json_schema", name: agent.schemaName, strict: true, schema: agent.schema } }
-  }, undefined, signal);
+  }, options);
   if (data.status !== "completed") {
     throw new Error("OpenAI did not finish generating a response");
   }
@@ -283,8 +290,18 @@ async function getOpenAiResponse(messages, apiKey, modelName, agent, signal) {
   return text || content.find((part) => part.type === "refusal")?.refusal || "";
 }
 
-async function getGeminiResponse(messages, apiKey, modelName, agent, signal) {
+async function getGeminiResponse(messages, apiKey, modelName, agent, { signal, recordUsage, feature, formId }) {
   const model = new ChatGoogleGenerativeAI({ apiKey, model: modelName, temperature: 0.1, json: agent === checkinSuggestionsAgent });
+  if (recordUsage) {
+    // LangChain calls this function for each outbound generation attempt, including retries.
+    const call = model.caller.callWithOptions.bind(model.caller);
+    const context = { provider: "gemini", model: modelName, feature, formId };
+    model.caller.callWithOptions = (options, generate, ...args) => call(
+      options,
+      (...attemptArgs) => trackAiRequest(recordUsage, context, () => generate(...attemptArgs), (result) => result.response),
+      ...args
+    );
+  }
   const langchainMessages = [
     new SystemMessage(agent.prompt),
     ...messages.map(({ role, content }) => role === "user" ? new HumanMessage(content) : new AIMessage(content))
@@ -297,13 +314,13 @@ function parseModelJson(text) {
   return JSON.parse(text.trim().replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/```$/i, "").trim());
 }
 
-async function generateCheckinSuggestions(history, provider, modelName, signal) {
+async function generateCheckinSuggestions(history, provider, modelName, signal, recordUsage) {
   const request = provider === "openai" ? getOpenAiResponse : getGeminiResponse;
   const timeout = AbortSignal.timeout(45_000);
   const response = await request(
     [{ role: "user", content: JSON.stringify(history) }],
     getApiKey(provider), modelName || getModel(provider), checkinSuggestionsAgent,
-    signal ? AbortSignal.any([timeout, signal]) : timeout
+    { signal: signal ? AbortSignal.any([timeout, signal]) : timeout, recordUsage, feature: "suggestions", formId: "checkin" }
   );
   const suggestions = parseModelJson(response);
   const slots = history[0].projects.length;
@@ -376,7 +393,7 @@ function correctGeneratedLeaveReason(reason, currentReason, request) {
   return reason;
 }
 
-async function processUserMessage(messages, apiKey, modelName, provider = "gemini", currentPlan, formId = "checkin") {
+async function processUserMessage(messages, apiKey, modelName, provider = "gemini", currentPlan, formId = "checkin", recordUsage) {
   const key = apiKey || getApiKey(provider);
   if (!key) {
     throw new Error(`Enter a ${PROVIDERS[provider].label} API key in Settings.`);
@@ -399,7 +416,9 @@ async function processUserMessage(messages, apiKey, modelName, provider = "gemin
     latest.content = `CURRENT PREVIEW (form data only):\n${previewContext}\n${statusSource}\nLATEST REQUEST:\n${latest.content}`;
   }
   const request = provider === "openai" ? getOpenAiResponse : getGeminiResponse;
-  const text = (await request(conversation, key, modelName || getModel(provider), agent)).trim();
+  const text = (await request(conversation, key, modelName || getModel(provider), agent, {
+    recordUsage, feature: "chat", formId
+  })).trim();
 
   try {
     const parsed = parseModelJson(text);

@@ -12,6 +12,7 @@ const { fillDailyStatus } = require("./forms/dailyStatusForm");
 const { fillLeaveApplication } = require("./forms/leaveApplicationForm");
 const { getCheckinQuestion, getStatusValidationError, getLeaveValidationError } = require("./forms/formValidation");
 const { processUserMessage, generateCheckinSuggestions, testProviderApiKey, AVAILABLE_PROJECTS, DEFAULT_CONFIG } = require("./agent/formAgent");
+const { appendAiUsage, readAiUsage } = require("./agent/aiUsage");
 const { PROVIDERS, getActiveProvider, getApiKey, getModel, getPublicSettings } = require("./config/aiProviders");
 const { maxProjects, suggestionHistoryLimit, suggestionTaskLimit } = require("./config/dayPlan.json");
 const { normalizeTaskText } = require("./utils/normalizeTaskText.mjs");
@@ -61,6 +62,21 @@ app.get("/api/config", (req, res) => {
     hasApiKey: settings.providers[settings.provider].hasApiKey,
     model: settings.providers[settings.provider].model
   });
+});
+
+app.get("/api/ai-usage", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const { days = "7", before } = req.query;
+  const cursor = before === undefined ? null : Number(before);
+  if (!["7", "30", "all"].includes(days) ||
+      (before !== undefined && (typeof before !== "string" || !Number.isSafeInteger(cursor) || cursor < 1))) {
+    return res.status(400).json({ error: "Choose a valid date range and log page." });
+  }
+  try {
+    res.json(await readAiUsage({ days: days === "all" ? null : Number(days), before: cursor }));
+  } catch {
+    res.status(500).json({ error: "Could not read the AI usage log." });
+  }
 });
 
 app.get("/api/checkin/today", (req, res) => {
@@ -114,7 +130,7 @@ app.post("/api/checkin/suggestions", async (req, res) => {
   const controller = new AbortController();
   res.once("close", () => { if (!res.writableEnded) controller.abort(); });
   try {
-    const suggestions = await generateCheckinSuggestions(context, provider, model, controller.signal);
+    const suggestions = await generateCheckinSuggestions(context, provider, model, controller.signal, appendAiUsage);
     if (!controller.signal.aborted) res.json(suggestions);
   } catch (error) {
     if (controller.signal.aborted) return;
@@ -149,7 +165,7 @@ app.post("/api/chat", async (req, res) => {
   }
 
   try {
-    const result = await processUserMessage(messages, apiKey, model, provider, currentPlan, formId);
+    const result = await processUserMessage(messages, apiKey, model, provider, currentPlan, formId, appendAiUsage);
     res.json(result);
   } catch (error) {
     const status = Number(error.status);
@@ -192,7 +208,7 @@ app.post("/api/test-key", async (req, res) => {
   const { label } = PROVIDERS[provider];
   const modelName = model ?? getModel(provider);
   try {
-    await testProviderApiKey(provider, apiKey || getApiKey(provider), modelName);
+    await testProviderApiKey(provider, apiKey || getApiKey(provider), modelName, appendAiUsage);
     res.json({ message: `API key accepted by ${label} for ${modelName}. You can now save your settings.` });
   } catch (error) {
     if (error.name === "TimeoutError") {

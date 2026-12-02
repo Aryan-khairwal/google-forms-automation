@@ -5,3 +5,4 @@ playwright/.cache/
 dist/
 release/
 .daily-checkin-date
+.ai-usage.jsonl

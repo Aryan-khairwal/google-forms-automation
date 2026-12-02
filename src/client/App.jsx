@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Settings, CheckCircle2, AlertCircle, PanelLeft } from "lucide-react";
+import { Settings, CheckCircle2, AlertCircle, PanelLeft, ChartNoAxesColumnIncreasing } from "lucide-react";
 import ChatPanel from "./components/ChatPanel";
 import ConversationHistory from "./components/ConversationHistory";
 import FormPreview from "./components/FormPreview";
 import OtherFormPreview from "./components/OtherFormPreview";
 import SettingsModal from "./components/SettingsModal";
+import AiUsageModal from "./components/AiUsageModal";
 import useConversationHistory from "./useConversationHistory";
 import useCheckinSuggestions from "./useCheckinSuggestions";
 import formTemplates from "../config/formTemplates.json";
@@ -63,6 +64,7 @@ function checkinPrompt({ totalWork, projects }) {
 export default function App() {
   const [config, setConfig] = useState(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isUsageOpen, setIsUsageOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(() => window.matchMedia(DESKTOP_HISTORY).matches);
   const activeProvider = config?.providers[config.provider];
   const history = useConversationHistory();
@@ -359,7 +361,7 @@ export default function App() {
         </div>
 
         {/* Status & Settings */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
           {activeProvider && (
             <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-50 border border-slate-200 text-xs text-slate-600">
               <span className={`w-2 h-2 rounded-full ${activeProvider.hasApiKey ? "bg-emerald-500" : "bg-amber-500"}`}></span>
@@ -367,6 +369,16 @@ export default function App() {
             </div>
           )}
 
+          <button
+            type="button"
+            onClick={() => setIsUsageOpen(true)}
+            aria-label="AI usage"
+            title="AI usage"
+            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition"
+          >
+            <ChartNoAxesColumnIncreasing className="w-4 h-4 text-slate-500" aria-hidden="true" />
+            <span className="hidden sm:inline">AI usage</span>
+          </button>
           <button
             onClick={() => setIsSettingsOpen(true)}
             disabled={!config}
@@ -472,6 +484,8 @@ export default function App() {
           }}
         />
       )}
+
+      {isUsageOpen && <AiUsageModal onClose={() => setIsUsageOpen(false)} />}
 
       {/* Toast Notification */}
       {toast && (
