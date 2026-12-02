@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useRef, useEffect } from "react";
 import { Send, Bot, User, Sparkles, HelpCircle } from "lucide-react";
 import formTemplates from "../../config/formTemplates.json";
 
@@ -6,6 +6,8 @@ export default function ChatPanel({
   formId,
   formSelector,
   messages,
+  input,
+  onInputChange,
   onSendMessage,
   loading,
   ready,
@@ -20,7 +22,6 @@ export default function ChatPanel({
   checkinSuggestions,
   onOpenSettings
 }) {
-  const [input, setInput] = useState("");
   const inputRef = useRef(null);
   const messagesEndRef = useRef(null);
   const checkinPromptLabel = generatedCheckin ? "Use AI-suggested plan" : "Use last Daily Check-in";
@@ -37,7 +38,7 @@ export default function ChatPanel({
     e.preventDefault();
     if (!input.trim() || loading || !ready) return;
     onSendMessage(input.trim());
-    setInput("");
+    onInputChange("");
   };
 
   const handleKeyDown = (e) => {
@@ -47,7 +48,7 @@ export default function ChatPanel({
   };
 
   const draftPrompt = (prompt) => {
-    setInput(prompt);
+    onInputChange(prompt);
     inputRef.current?.focus();
   };
 
@@ -203,7 +204,7 @@ export default function ChatPanel({
           aria-label="Message"
           enterKeyHint="send"
           value={input}
-          onChange={(e) => setInput(e.target.value)}
+          onChange={(e) => onInputChange(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={formId === "checkin"
             ? "Enter your projects, tasks, and planned hours…"

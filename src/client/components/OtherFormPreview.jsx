@@ -2,13 +2,13 @@ import React from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { status, leave } from "../../config/formTemplates.json";
 import { maxProjects } from "../../config/dayPlan.json";
-import { FULL_DAY_SECONDS, durationSeconds, totalSpentSeconds, formatDuration, needsBillingReason } from "../../utils/statusHours.mjs";
+import { FULL_DAY_SECONDS, totalSpentSeconds, formatDuration, statusBilledHours } from "../../utils/statusHours.mjs";
 import { withLeaveDefaults } from "../../utils/leaveDefaults.mjs";
 import { AutomationActions, AutomationLogs } from "./AutomationControls";
 
 const inputClass = "block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500 disabled:bg-slate-100";
 
-function PreviewField({ label, value = "", onChange, type = "text", options, required = false, disabled = false }) {
+function PreviewField({ label, value = "", onChange, type = "text", options, required = false, disabled = false, placeholder }) {
   const props = {
     value, disabled, "aria-label": label, "aria-required": required,
     onChange: (event) => onChange(event.target.value), className: inputClass
@@ -24,7 +24,7 @@ function PreviewField({ label, value = "", onChange, type = "text", options, req
       ) : type === "textarea" ? (
         <textarea {...props} rows={3} />
       ) : (
-        <input {...props} type={type} step={type === "number" ? "any" : undefined} />
+        <input {...props} type={type} placeholder={placeholder} step={type === "number" ? "any" : undefined} />
       )}
     </label>
   );
@@ -34,7 +34,6 @@ function StatusFields({ data, update, availableProjects }) {
   const projects = data.projects || [];
   const total = totalSpentSeconds(projects);
   const fullDay = total === FULL_DAY_SECONDS;
-  const reasonNeeded = total !== null && !fullDay && !status.reasons.includes(data.totalReason);
 
   function updateProject(index, field, value) {
     update("projects", projects.map((project, projectIndex) => (
@@ -61,19 +60,16 @@ function StatusFields({ data, update, availableProjects }) {
           { id: "name", label: "Project name", options: availableProjects, required: true },
           { id: "tasks", label: "Tasks done", type: "textarea", required: true },
           { id: "spent", label: "Hours spent (HH:MM)", required: true },
-          { id: "billed", label: "Hours billed (HH:MM)", required: index === 0 },
+          { id: "billed", label: "Hours billed (HH:MM)", placeholder: statusBilledHours() },
           { id: "equivalent", label: "Equivalent billable hours (HH:MM)" },
-          {
-            id: "reason", label: "Reason if spent and billed differ by more than 10 minutes", type: "textarea",
-            required: needsBillingReason(durationSeconds(project.spent), durationSeconds(project.billed))
-          }
+          { id: "reason", label: "Billing difference reason (optional)", type: "textarea" }
         ];
         return (
           <fieldset key={index} className="grid gap-3 rounded-xl border border-slate-200 p-3 sm:grid-cols-2">
             <legend className="px-1 text-xs font-semibold text-slate-700">Project {index + 1}</legend>
             {fields.map(({ id, ...field }) => (
               <div key={id} className={field.type === "textarea" || id === "name" ? "sm:col-span-2" : ""}>
-                <PreviewField {...field} value={project[id]} onChange={(value) => updateProject(index, id, value)} />
+                <PreviewField {...field} value={id === "billed" ? project.billed ?? statusBilledHours() : project[id]} onChange={(value) => updateProject(index, id, value)} />
               </div>
             ))}
             <div className="flex justify-end sm:col-span-2">
@@ -91,14 +87,13 @@ function StatusFields({ data, update, availableProjects }) {
       })}
       <div className="rounded-xl bg-brand-50 p-3 text-sm font-semibold text-brand-900">
         Total hours spent {total === null ? "—" : formatDuration(total)}
-        {(fullDay || reasonNeeded) && <span className="ml-2 font-normal">· {fullDay ? "Full day" : "Reason needed"}</span>}
+        {fullDay && <span className="ml-2 font-normal">· Full day</span>}
       </div>
       <PreviewField
-        label="Reason for total hours"
+        label="Reason for total hours (optional)"
         value={fullDay ? status.fullDayReason : status.reasons.includes(data.totalReason) ? data.totalReason : ""}
         options={fullDay ? [status.fullDayReason] : status.reasons}
         disabled={fullDay}
-        required={!fullDay}
         onChange={(value) => update("totalReason", value)}
       />
       <PreviewField label="What did you learn?" type="textarea" value={data.learning} onChange={(value) => update("learning", value)} />

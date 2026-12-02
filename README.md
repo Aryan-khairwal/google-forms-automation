@@ -170,7 +170,7 @@ You can start with partial details. The chat keeps your draft and asks for the n
 
 ### Daily Status and Leave Application
 
-- **Daily Status** opens with a review draft when today's Daily Check-in is available. Confirm the completed work and actual hours, then select **Fill Daily Status**. Use **Start blank** to prepare a report for another date. The app calculates the total and selects the full-day answer at 8 hours 30 minutes. For any other total, choose the reason in the preview.
+- **Daily Status** opens with a review draft when today's Daily Check-in is available. Confirm the completed work and actual hours, then select **Fill Daily Status**. Omitted billed hours default to `00:00`. Project billing reasons and the total-hours reason are optional in the preview. Use **Start blank** to prepare a report for another date. The app calculates the total and selects the full-day answer at 8 hours 30 minutes.
 - **Leave Application** defaults to **1 day** when you give a single date without a duration. For **Casual leave (Paid)**, coverage defaults to **None** and work completed defaults to **No**. Add any supporting document in Google Forms and submit the application there.
 
 To record work for more projects, ask the chat to put that work under separate headings in **Project 4 → Tasks to be done**. The additional headings go in the task text and use the same form slot.

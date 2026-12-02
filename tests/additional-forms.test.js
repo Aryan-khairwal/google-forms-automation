@@ -14,7 +14,7 @@ const statusData = {
     { name: "File AI", tasks: "Reviewed the layout.", spent: "03:00", billed: "03:00" },
     { name: "Learning", tasks: "Read documentation.", spent: "01:00", billed: "00:00", reason: "Training time" },
     { name: "Giga", tasks: "Reviewed the site.", spent: "00:30", billed: "" },
-    { name: "Restro Automation", tasks: "Tested inventory.", spent: "04:00", equivalent: "04:00" }
+    { name: "Restro Automation", tasks: "Tested inventory.", spent: "04:00", equivalent: "04:00", reason: "   " }
   ],
   learning: "Learned the inventory flow.",
   feedback: "No feedback."
@@ -35,8 +35,8 @@ function question(title, input) {
   return `<div role="listitem"><h2>${title}</h2>${input}</div>`;
 }
 
-function select(options) {
-  return `<div role="listbox" aria-expanded="false" tabindex="0" style="min-height:20px">Choose
+function select(options, required = false) {
+  return `<div role="listbox" aria-expanded="false" aria-required="${required}" tabindex="0" style="min-height:20px">Choose
     ${options.map((option) => `<button role="option" hidden>${option}</button>`).join("")}</div>`;
 }
 
@@ -81,7 +81,7 @@ const controlScript = `<script>
   });
 </script>`;
 
-function dailyStatusFixture() {
+function dailyStatusFixture({ totalReasonRequired = false } = {}) {
   const projectSections = statusData.projects.map((_, index) => {
     const number = index + 1;
     return `<section data-section="${number}" ${index ? "hidden" : ""}>
@@ -99,7 +99,7 @@ function dailyStatusFixture() {
   return `${projectSections}<section data-section="final" hidden>
     ${question("You learned something new today? What?", "<textarea></textarea>")}
     ${question("Is total of 'Hours Spent' 8.5 hrs?", radio())}
-    ${question("If answer to above question is 'No', state reason.", select([...status.reasons, status.fullDayReason]))}
+    ${question("If answer to above question is 'No', state reason.", select([...status.reasons, status.fullDayReason], totalReasonRequired))}
     ${question("Any other comments/Feedback", "<textarea></textarea>")}
     <button data-submit>Submit</button>
   </section>${controlScript}`;
@@ -130,7 +130,10 @@ test("Daily Status fills the four-project route and selects the 8:30 reason", as
     assert.equal(await fourth.locator('[role="listbox"]').getAttribute("data-selection"), "Restro Automation");
     assert.equal(await fourth.locator("textarea").first().inputValue(), "Tested inventory.");
     const timeValues = await fourth.locator('input[aria-label="Hours"]').evaluateAll((inputs) => inputs.map((input) => input.value));
-    assert.deepEqual(timeValues, ["04", "", "04"]);
+    assert.deepEqual(timeValues, ["04", "00", "04"]);
+    assert.equal(await sections.nth(1).locator("textarea").last().inputValue(), "Training time");
+    assert.equal(await sections.nth(2).locator("textarea").last().inputValue(), " ");
+    assert.equal(await fourth.locator("textarea").last().inputValue(), " ");
     const final = sections.last();
     assert.equal(await final.getByRole("radio", { name: "Yes" }).getAttribute("aria-checked"), "true");
     assert.equal(await final.getByRole("listbox").getAttribute("data-selection"), status.fullDayReason);
@@ -147,6 +150,21 @@ test("Daily Status skips later projects when a short day has one project", async
     assert.equal(await page.getByRole("radio", { name: "No" }).getAttribute("aria-checked"), "true");
     assert.equal(await page.getByRole("listbox").getAttribute("data-selection"), "Short Leave");
   } finally { await page.close(); }
+});
+
+test("Daily Status leaves an omitted total-hours reason unselected", async () => {
+  for (const totalReasonRequired of [false, true]) {
+    const page = await openFixture(status.url, dailyStatusFixture({ totalReasonRequired }));
+    try {
+      const data = { ...statusData, projects: statusData.projects.slice(0, 1), totalReason: " ", autoSubmit: totalReasonRequired };
+      const result = await fillDailyStatus(page, data);
+      const final = page.locator('section[data-section="final"]');
+      assert.equal(await final.getByRole("radio", { name: "No" }).getAttribute("aria-checked"), "true");
+      assert.equal(await final.getByRole("listbox").getAttribute("data-selection"), null);
+      assert.equal(await page.evaluate(() => window.submitCount), 0);
+      assert.equal(result.submitted, false);
+    } finally { await page.close(); }
+  }
 });
 
 test("Leave Application fills the reviewed fields and leaves Submit for the user", async () => {
@@ -246,13 +264,45 @@ test("leave requests correct the copied wedding reason in the applicant's voice"
   assert.equal(verbatim.formData.reason, copiedReason);
 });
 
-test("validation asks for missing reasons and a multi-day leave end date", () => {
+test("validation accepts a short Daily Status and still requires a multi-day leave end date", () => {
   const shorterStatus = { ...statusData, projects: statusData.projects.slice(0, 1) };
-  assert.match(getStatusValidationError(shorterStatus), /reason for the total hours/);
+  assert.equal(getStatusValidationError(shorterStatus), null);
   shorterStatus.projects = [{ ...shorterStatus.projects[0], billed: "01:00" }];
-  assert.match(getStatusValidationError(shorterStatus), /differ by more than 10 minutes/);
+  assert.equal(getStatusValidationError(shorterStatus), null);
+  assert.equal(getStatusValidationError({ ...shorterStatus, totalReason: "Short Leave" }), null);
   assert.match(getLeaveValidationError({ ...leaveData, days: "2" }), /end date/);
   assert.equal(getLeaveValidationError(leaveData), null);
+});
+
+test("Daily Status defaults omitted billed hours to zero and preserves explicit billing", async (t) => {
+  const draft = {
+    date: statusData.date,
+    projects: [
+      { name: "File AI", tasks: "Reviewed the layout.", spent: "07:00" },
+      { name: "Learning", tasks: "Read the documentation.", spent: "01:00", billed: "01:00" }
+    ]
+  };
+  let question;
+  t.mock.method(globalThis, "fetch", async (_, { body }) => {
+    assert.match(JSON.parse(body).instructions, /Use 00:00 for omitted billed hours on every project/);
+    assert.match(JSON.parse(body).instructions, /billing difference reason is optional/);
+    assert.match(JSON.parse(body).instructions, /Otherwise leave totalReason empty/);
+    const text = JSON.stringify({ message: question, needsClarification: true, clarificationQuestion: question, formData: draft });
+    return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text }] }] });
+  });
+
+  assert.equal(getStatusValidationError(draft), null);
+  for (question of [
+    "How many hours did you bill for Project 1?",
+    "Why do hours spent and hours billed differ by more than 10 minutes for Project 1?",
+    "What is the reason for the total hours differing from 8:30?"
+  ]) {
+    const result = await processUserMessage([{ role: "user", content: "Prepare my status." }], "test-key", undefined, "openai", null, "status");
+    assert.equal(result.isReady, true);
+    assert.equal(result.clarificationQuestion, null);
+    assert.equal(result.formData.totalReason, "");
+    assert.deepEqual(result.formData.projects.map(({ billed, reason }) => [billed, reason]), [["00:00", ""], ["01:00", ""]]);
+  }
 });
 
 test("Gemini and ChatGPT receive the schema for the selected form", async (t) => {

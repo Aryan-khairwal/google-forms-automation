@@ -1,3 +1,5 @@
+import { statusBilledHours } from "./statusHours.mjs";
+
 export function statusProjectsFromCheckin(projects) {
   return projects.map(({ name, tasks, planned, billable, ebhEquivalent }) => {
     const billableHours = billable ?? planned;
@@ -5,7 +7,7 @@ export function statusProjectsFromCheckin(projects) {
       name,
       tasks,
       spent: planned,
-      billed: ebhEquivalent ? "" : billableHours,
+      billed: statusBilledHours(ebhEquivalent ? undefined : billable),
       equivalent: ebhEquivalent ? billableHours : ""
     };
   });

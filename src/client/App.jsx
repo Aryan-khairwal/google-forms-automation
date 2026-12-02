@@ -68,6 +68,7 @@ export default function App() {
   const history = useConversationHistory();
   const { activeId, activeChat } = history;
   const [draftFormId, setDraftFormId] = useState("checkin");
+  const [messageDraft, setMessageDraft] = useState("");
   const savedFormId = activeChat?.formId ?? "checkin";
   const formId = activeChat ? (Object.hasOwn(formTemplates, savedFormId) ? savedFormId : "checkin") : draftFormId;
   const Preview = formId === "checkin" ? FormPreview : OtherFormPreview;
@@ -406,6 +407,8 @@ export default function App() {
               key={activeId}
               formId={formId}
               messages={messages}
+              input={messageDraft}
+              onInputChange={setMessageDraft}
               onSendMessage={handleSendMessage}
               loading={loadingChat}
               ready={Boolean(activeProvider?.hasApiKey)}

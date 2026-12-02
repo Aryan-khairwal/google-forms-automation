@@ -3,6 +3,7 @@ const { SystemMessage, HumanMessage, AIMessage } = require("@langchain/core/mess
 const { PROVIDERS, getApiKey, getModel } = require("../config/aiProviders");
 const { normalizeTaskText } = require("../utils/normalizeTaskText.mjs");
 const { PAID_CASUAL_LEAVE, withLeaveDefaults } = require("../utils/leaveDefaults.mjs");
+const { statusBilledHours } = require("../utils/statusHours.mjs");
 const { maxProjects, suggestionTaskLimit } = require("../config/dayPlan.json");
 const { status, leave } = require("../config/formTemplates.json");
 const { getCheckinQuestion, getStatusValidationError, getLeaveValidationError } = require("../forms/formValidation");
@@ -150,7 +151,10 @@ function pickTextFields(source, fields) {
 function pickStatusData(data) {
   return {
     ...pickTextFields(data, statusFields),
-    projects: Array.isArray(data.projects) ? data.projects.map((project) => pickTextFields(project, statusProjectFields)) : []
+    projects: Array.isArray(data.projects) ? data.projects.map((project) => {
+      const fields = pickTextFields(project, statusProjectFields);
+      return { ...fields, billed: statusBilledHours(fields.billed) };
+    }) : []
   };
 }
 
@@ -183,9 +187,9 @@ const formAgents = {
     sanitize: pickStatusData,
     validate: getStatusValidationError,
     prompt: formInstructions(STATUS_SCHEMA, `Prepare a Daily Status report about completed work. Preserve the order of projects and use past tense for tasks done.
-Use YYYY-MM-DD for the status date and HH:MM (or HH:MM:SS if provided) for hours spent, billed and equivalent billable hours. Keep billed and equivalent durations separate. Keep unspecified values blank and use 00:00 for billed time only when the user explicitly says non-billable or zero.
-The first project requires billed hours. Ask for a project reason when supplied hours spent and billed differ by more than ten minutes. Do not invent a reason.
-When hours spent total 8:30 the app fills the full-day answer automatically. For any other total, use one of these reasons if the user provided it: ${status.reasons.join(", ")}. Otherwise ask. Extra projects beyond ${maxProjects} require clarification. Capture what the user learned and feedback when supplied.`)
+Use YYYY-MM-DD for the status date and HH:MM (or HH:MM:SS if provided) for hours spent, billed and equivalent billable hours. Keep billed and equivalent durations separate. Use 00:00 for omitted billed hours on every project and preserve any billed hours already supplied. Do not ask for omitted billed hours. Keep other unspecified values blank.
+Each project's billing difference reason is optional. Use an empty string unless the user provides a reason. Never ask why hours spent and billed differ.
+When hours spent total 8:30 the app fills the full-day answer automatically. For any other total, use one of these reasons only if the user provided it: ${status.reasons.join(", ")}. Otherwise leave totalReason empty. Never ask why total hours differ from 8:30. Extra projects beyond ${maxProjects} require clarification. Capture what the user learned and feedback when supplied.`)
   },
   leave: {
     schema: LEAVE_SCHEMA,
@@ -355,6 +359,13 @@ function leaveQuestionAnsweredByDefault(draft, question) {
     (resolved.workComplete !== draft.workComplete && /\b(?:covered|complet(?:e|ed|ion))\b/i.test(question));
 }
 
+function isOptionalStatusQuestion(question) {
+  if (/\b(?:why|reason)\b/i.test(question) && /\btotal\b/i.test(question) && /\bhours?\b/i.test(question)) return true;
+  if (!/\bbill(?:ed|ing|able)?\b/i.test(question) || /\bequivalent\b/i.test(question)) return false;
+  return /\bspent\b/i.test(question) && /\b(?:differ|difference|gap|mismatch)\b/i.test(question) ||
+    /\b(?:how many|how much|what)\b/i.test(question) && !/\breason\b/i.test(question);
+}
+
 function correctGeneratedLeaveReason(reason, currentReason, request) {
   if (/\b(?:verbatim|exact wording|exact reason|reason exactly)\b/i.test(request)) return reason;
   if (reason === currentReason && !/\b(?:reason|wedding|marriage)\b/i.test(request)) return reason;
@@ -400,8 +411,12 @@ async function processUserMessage(messages, apiKey, modelName, provider = "gemin
         }
         const validationError = agent.validate(parsed.formData);
         if (validationError) return askNext(parsed, validationError);
+        const question = parsed.clarificationQuestion || parsed.message || "";
+        if (formId === "status" && parsed.needsClarification && isOptionalStatusQuestion(question)) {
+          return { ...parsed, message: "Your Daily Status is ready to review.", isReady: true, needsClarification: false, clarificationQuestion: null };
+        }
         if (formId === "leave" && parsed.needsClarification &&
-            leaveQuestionAnsweredByDefault(parsed.formData, parsed.clarificationQuestion || parsed.message)) {
+            leaveQuestionAnsweredByDefault(parsed.formData, question)) {
           return { ...parsed, message: "Your leave application is ready to review.", isReady: true, needsClarification: false, clarificationQuestion: null };
         }
       }

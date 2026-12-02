@@ -1,7 +1,7 @@
-const { status, leave } = require("../config/formTemplates.json");
+const { leave } = require("../config/formTemplates.json");
 const projects = require("../config/projects.json");
 const { maxProjects } = require("../config/dayPlan.json");
-const { FULL_DAY_SECONDS, durationSeconds, totalSpentSeconds, needsBillingReason } = require("../utils/statusHours.mjs");
+const { durationSeconds, statusBilledHours } = require("../utils/statusHours.mjs");
 const { withLeaveDefaults } = require("../utils/leaveDefaults.mjs");
 
 function isDate(value) {
@@ -54,19 +54,13 @@ function getStatusValidationError(data) {
     if (!hasText(project.tasks)) return `What work did you complete for ${label}?`;
     const spent = durationSeconds(project.spent);
     if (spent === null) return `How much time did you spend on ${label}?`;
-    const billed = durationSeconds(project.billed);
-    if ((index === 0 || (project.billed != null && project.billed !== "")) && billed === null) {
+    const billed = durationSeconds(statusBilledHours(project.billed));
+    if (billed === null) {
       return `How many hours did you bill for ${label}?`;
     }
     if (project.equivalent != null && project.equivalent !== "" && durationSeconds(project.equivalent) === null) {
       return `How many equivalent billable hours should I enter for ${label}?`;
     }
-    if (needsBillingReason(spent, billed) && !hasText(project.reason)) {
-      return `Why do hours spent and hours billed differ by more than 10 minutes for ${label}?`;
-    }
-  }
-  if (totalSpentSeconds(data.projects) !== FULL_DAY_SECONDS && !status.reasons.includes(data.totalReason)) {
-    return "What is the reason for the total hours differing from 8:30?";
   }
   return null;
 }
