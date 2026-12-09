@@ -210,6 +210,11 @@ export default function AiUsageModal({ onClose }) {
                       <td className={cell}>{usageLabel(request)}</td>
                       <td className={`${cell} ${request.outcome === "completed" ? "text-emerald-700" : "text-amber-800"}`}>
                         {outcomeNames[request.outcome]}{request.httpStatus ? ` (${request.httpStatus})` : ""}
+                        {request.outcome !== "completed" && (
+                          <span className="block min-w-40 max-w-64 text-xs text-slate-700">
+                            {request.failureReason || "Reason unavailable for this entry."}
+                          </span>
+                        )}
                         <span className="block whitespace-nowrap text-xs text-slate-500">{number.format(request.durationMs)} ms</span>
                       </td>
                       <TokenCell value={request.tokens?.input} subset={request.tokens?.cached} subsetLabel="cached" modelLookup={request.modelLookup} />

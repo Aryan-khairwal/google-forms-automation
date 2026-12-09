@@ -217,10 +217,13 @@ async function readProviderResponse(response, provider) {
       error.status = 401;
     }
   }
-  if (provider === "openai" && response.status === 429) {
+  if (provider === "openai" && [400, 429].includes(response.status)) {
     const payload = await response.json().catch(() => null);
-    if (OPENAI_BILLING_ERRORS.has(payload?.error?.code) || payload?.error?.type === "insufficient_quota") {
+    const { code, type } = payload?.error ?? {};
+    if (response.status === 429 && (OPENAI_BILLING_ERRORS.has(code) || type === "insufficient_quota")) {
       error.code = "billing_limit";
+    } else if (code === "context_length_exceeded") {
+      error.code = code;
     }
   }
   throw error;

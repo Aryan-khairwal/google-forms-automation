@@ -23,15 +23,18 @@ export default function ChatPanel({
   onOpenSettings
 }) {
   const inputRef = useRef(null);
-  const messagesEndRef = useRef(null);
+  const messageListRef = useRef(null);
   const checkinPromptLabel = generatedCheckin ? "Use AI-suggested plan" : "Use last Daily Check-in";
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
-
   useEffect(() => {
-    scrollToBottom();
+    const messageList = messageListRef.current;
+    let cancelled = false;
+    document.fonts.ready.then(() => {
+      if (!cancelled && messageList) {
+        messageList.scrollTo({ top: messageList.scrollHeight, behavior: "smooth" });
+      }
+    });
+    return () => { cancelled = true; };
   }, [messages, loading]);
 
   const handleSubmit = (e) => {
@@ -68,7 +71,7 @@ export default function ChatPanel({
       </div>
 
       {/* Messages Scroll Area */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div ref={messageListRef} className="flex-1 overflow-y-auto p-4 space-y-4">
         {messages.length === 0 && !loading && formId !== "checkin" && (
           <div className="pt-4 sm:pt-8 max-w-md mx-auto">
             <h3 aria-live="polite" className="text-lg font-semibold text-slate-800">
@@ -192,8 +195,6 @@ export default function ChatPanel({
             </div>
           </div>
         )}
-
-        <div ref={messagesEndRef} />
       </div>
 
       {/* Input Form */}

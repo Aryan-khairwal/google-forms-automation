@@ -1,6 +1,7 @@
 const { getQuestion } = require("../utils/getQuestion");
 
 const NAVIGATION_TIMEOUT = 10_000;
+const DROPDOWN_TIMEOUT = 4_000;
 
 async function ensureAriaChecked(locator, desiredState = "true") {
   await locator.waitFor({ state: "visible" });
@@ -19,33 +20,43 @@ async function ensureAriaChecked(locator, desiredState = "true") {
 async function selectOption(page, questionTitle, optionLabel) {
   const question = getQuestion(page, questionTitle, { control: page.getByRole("listbox") });
   const listbox = question.getByRole("listbox");
-
-  await question.scrollIntoViewIfNeeded();
-
-  // If the listbox is not open, click to open it
-  const isExpanded = await listbox.getAttribute("aria-expanded");
-  if (isExpanded !== "true") {
-    await listbox.click();
-  }
-
-  // Google Forms uses custom listboxes. We scope getByRole("option")
-  // to this specific question to avoid strict mode violations
-  // when multiple project dropdowns exist on the form.
-  const option = question.getByRole("option", {
-    name: optionLabel,
-    exact: true
-  });
-  await option.waitFor({ state: "visible" });
-  await option.click();
-
   const expanded = listbox.and(page.locator('[aria-expanded="true"]'));
-  try {
-    await expanded.waitFor({ state: "hidden", timeout: 300 });
-  } catch (error) {
-    if (error.name !== "TimeoutError") throw error;
-    // Selecting an autosaved option can leave the Google Forms dropdown open.
+  // Google Forms can keep a hidden copy of an option in the question.
+  const option = question.getByRole("option", { name: optionLabel, exact: true }).filter({ visible: true });
+  const closeDropdown = async () => {
     await page.keyboard.press("Escape");
     await expanded.waitFor({ state: "hidden", timeout: 2_000 });
+  };
+
+  try {
+    await listbox.scrollIntoViewIfNeeded({ timeout: DROPDOWN_TIMEOUT });
+    if (!(await expanded.count())) await listbox.click({ timeout: DROPDOWN_TIMEOUT });
+
+    try {
+      await option.click({ timeout: DROPDOWN_TIMEOUT });
+    } catch (error) {
+      if (error.name !== "TimeoutError") throw error;
+      // The popup can close or stay hidden as Google Forms restores a draft.
+      if (await expanded.count()) await closeDropdown();
+      await listbox.click({ timeout: DROPDOWN_TIMEOUT });
+      await option.click({ timeout: DROPDOWN_TIMEOUT });
+    }
+
+    try {
+      await expanded.waitFor({ state: "hidden", timeout: 300 });
+    } catch (error) {
+      if (error.name !== "TimeoutError") throw error;
+      // Selecting an autosaved option can leave the dropdown open.
+      await closeDropdown();
+    }
+  } catch (error) {
+    if (page.isClosed() || error.message.includes("Target page, context or browser has been closed")) {
+      throw new Error(`The form browser closed while selecting "${optionLabel}" for ${questionTitle}.`, { cause: error });
+    }
+    if (error.name === "TimeoutError" || error.message.includes("strict mode violation")) {
+      throw new Error(`Could not select "${optionLabel}" for ${questionTitle}. Check the dropdown in the open form.`, { cause: error });
+    }
+    throw error;
   }
 }
 

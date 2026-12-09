@@ -5,6 +5,7 @@ import { maxProjects } from "../../config/dayPlan.json";
 import { FULL_DAY_SECONDS, totalSpentSeconds, formatDuration, statusBilledHours } from "../../utils/statusHours.mjs";
 import { withLeaveDefaults } from "../../utils/leaveDefaults.mjs";
 import { AutomationActions, AutomationLogs } from "./AutomationControls";
+import ProjectOrder from "./ProjectOrder";
 
 const inputClass = "block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500 disabled:bg-slate-100";
 
@@ -30,7 +31,7 @@ function PreviewField({ label, value = "", onChange, type = "text", options, req
   );
 }
 
-function StatusFields({ data, update, availableProjects }) {
+function StatusFields({ data, update, availableProjects, running }) {
   const projects = data.projects || [];
   const total = totalSpentSeconds(projects);
   const fullDay = total === FULL_DAY_SECONDS;
@@ -55,36 +56,40 @@ function StatusFields({ data, update, availableProjects }) {
           <Plus className="h-4 w-4" /> Add project
         </button>
       </div>
-      {projects.map((project, index) => {
-        const fields = [
-          { id: "name", label: "Project name", options: availableProjects, required: true },
-          { id: "tasks", label: "Tasks done", type: "textarea", required: true },
-          { id: "spent", label: "Hours spent (HH:MM)", required: true },
-          { id: "billed", label: "Hours billed (HH:MM)", placeholder: statusBilledHours() },
-          { id: "equivalent", label: "Equivalent billable hours (HH:MM)" },
-          { id: "reason", label: "Billing difference reason (optional)", type: "textarea" }
-        ];
-        return (
-          <fieldset key={index} className="grid gap-3 rounded-xl border border-slate-200 p-3 sm:grid-cols-2">
-            <legend className="px-1 text-xs font-semibold text-slate-700">Project {index + 1}</legend>
-            {fields.map(({ id, ...field }) => (
-              <div key={id} className={field.type === "textarea" || id === "name" ? "sm:col-span-2" : ""}>
-                <PreviewField {...field} value={id === "billed" ? project.billed ?? statusBilledHours() : project[id]} onChange={(value) => updateProject(index, id, value)} />
+      <ProjectOrder projects={projects} disabled={running} onReorder={(ordered) => update("projects", ordered)}>
+        {(project, index, cardProps, handle) => {
+          const fields = [
+            { id: "name", label: "Project name", options: availableProjects, required: true },
+            { id: "tasks", label: "Tasks done", type: "textarea", required: true },
+            { id: "spent", label: "Hours spent (HH:MM)", required: true },
+            { id: "billed", label: "Hours billed (HH:MM)", placeholder: statusBilledHours() },
+            { id: "equivalent", label: "Equivalent billable hours (HH:MM)" },
+            { id: "reason", label: "Billing difference reason (optional)", type: "textarea" }
+          ];
+          return (
+            <fieldset {...cardProps} className="grid gap-3 rounded-xl border border-slate-200 p-3 sm:grid-cols-2">
+              <legend className="px-1 text-xs font-semibold text-slate-700">
+                <span className="inline-flex items-center gap-1">{handle}Project {index + 1}</span>
+              </legend>
+              {fields.map(({ id, ...field }) => (
+                <div key={id} className={field.type === "textarea" || id === "name" ? "sm:col-span-2" : ""}>
+                  <PreviewField {...field} value={id === "billed" ? project.billed ?? statusBilledHours() : project[id]} onChange={(value) => updateProject(index, id, value)} />
+                </div>
+              ))}
+              <div className="flex justify-end sm:col-span-2">
+                <button
+                  type="button"
+                  aria-label={`Remove project ${index + 1}`}
+                  onClick={() => update("projects", projects.filter((_, projectIndex) => projectIndex !== index))}
+                  className="p-1.5 text-slate-500 hover:text-rose-700"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
               </div>
-            ))}
-            <div className="flex justify-end sm:col-span-2">
-              <button
-                type="button"
-                aria-label={`Remove project ${index + 1}`}
-                onClick={() => update("projects", projects.filter((_, projectIndex) => projectIndex !== index))}
-                className="p-1.5 text-slate-500 hover:text-rose-700"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
-            </div>
-          </fieldset>
-        );
-      })}
+            </fieldset>
+          );
+        }}
+      </ProjectOrder>
       <div className="rounded-xl bg-brand-50 p-3 text-sm font-semibold text-brand-900">
         Total hours spent {total === null ? "—" : formatDuration(total)}
         {fullDay && <span className="ml-2 font-normal">· Full day</span>}
@@ -123,7 +128,7 @@ export default function OtherFormPreview({ formId, formData, availableProjects, 
           </button>
         )}
       </div>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+      <div data-project-scroll-pane className="relative min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
         {isLeave ? (
           <>
             {leave.fields.map(({ id, ...field }) => (
@@ -132,7 +137,7 @@ export default function OtherFormPreview({ formId, formData, availableProjects, 
             <p className="text-xs text-slate-600">Add any supporting document directly in Google Forms before you submit.</p>
           </>
         ) : (
-          <StatusFields data={formData} update={update} availableProjects={availableProjects} />
+          <StatusFields data={formData} update={update} availableProjects={availableProjects} running={actions.running} />
         )}
         <AutomationLogs logs={logs} />
       </div>

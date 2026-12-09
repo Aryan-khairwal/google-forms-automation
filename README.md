@@ -110,7 +110,7 @@ npm run build
 
 Start the app and open **Settings**. Choose **Gemini** or **ChatGPT** under **AI provider** and enter its API key. Before you click **Save settings**, use **Test API key**. For Gemini it checks access to the selected model, and for ChatGPT it sends a short test prompt. To switch providers later, select the other provider and save. Each provider keeps its own key and model. When you send a message, the selected provider receives the current chat and its day-plan preview.
 
-Open **AI usage** in the top bar for daily token totals, a model breakdown, and per-request logs for form chat, check-in suggestions, and API-key tests. AutoForm saves request metadata in `.ai-usage.jsonl` in its local data directory. It records token counts when the provider returns them. The log does not contain API keys, prompts, or responses.
+Open **AI usage** in the top bar for daily token totals, a model breakdown, and per-request logs for form chat, check-in suggestions, and API-key tests. The **Result** column shows a failure reason when AutoForm can identify one. AutoForm saves request metadata in `.ai-usage.jsonl` in its local data directory. It records token counts when the provider returns them. The log does not contain API keys, prompts, responses, or raw provider errors.
 
 You can also set these values in `.env` in the project directory. Only the active provider needs an API key.
 

@@ -138,6 +138,32 @@ async function openFixture(options) {
   return page;
 }
 
+async function hideProjectTwoPopupOnFirstOpen(page) {
+  await page.addInitScript(() => {
+    const projectTwo = '[data-project="2"] [role="listbox"]';
+    document.addEventListener("DOMContentLoaded", () => {
+      const listbox = document.querySelector(projectTwo);
+      const hiddenCopy = document.createElement("div");
+      hiddenCopy.setAttribute("role", "option");
+      hiddenCopy.textContent = "Restro Automation";
+      hiddenCopy.style.cssText = "position:absolute;width:0;height:0;overflow:hidden";
+      listbox.parentElement.append(hiddenCopy);
+    });
+    document.addEventListener("click", (event) => {
+      const target = event.target;
+      if (!target.matches(projectTwo) || target.dataset.firstOpen) return;
+      target.dataset.firstOpen = "true";
+      target.setAttribute("aria-expanded", "true");
+      event.stopImmediatePropagation();
+    }, true);
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && event.target.matches(projectTwo)) {
+        event.target.setAttribute("aria-expanded", "false");
+      }
+    });
+  });
+}
+
 const scenarios = [
   { count: 1, answers: ["No"], sections: ["start", "final"] },
   { count: 2, answers: ["No"], sections: ["start", "final"] },
@@ -171,6 +197,32 @@ for (const { count, answers, sections } of scenarios) {
     }
   });
 }
+
+test("reopens Project 2 when the popup is hidden and selects Restro Automation", async () => {
+  const page = await openFixture();
+  try {
+    await hideProjectTwoPopupOnFirstOpen(page);
+    assert.deepEqual(await fillDailyCheckin(page, makePlan(2)), { success: true, submitted: false });
+    const dropdown = page.locator('[data-project="2"] [role="listbox"]');
+    assert.equal(await dropdown.getAttribute("data-selected"), "Restro Automation");
+  } finally {
+    await page.close();
+  }
+});
+
+test("reports which project was being selected when the form browser closes", async () => {
+  const page = await openFixture();
+  try {
+    await hideProjectTwoPopupOnFirstOpen(page);
+    const stopped = assert.rejects(fillDailyCheckin(page, makePlan(2)),
+      /The form browser closed while selecting "Restro Automation" for Project 2/);
+    await page.locator('[data-project="2"] [role="listbox"][aria-expanded="true"]').waitFor();
+    await page.close();
+    await stopped;
+  } finally {
+    if (!page.isClosed()) await page.close();
+  }
+});
 
 test("auto-submits four projects and waits for the confirmation screen", async () => {
   const page = await openFixture();

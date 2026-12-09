@@ -102,16 +102,51 @@ test("logs provider attempts and reported tokens without exposing credentials or
   assert.equal(suggestions.feature, "suggestions");
   assert.equal(retry.outcome, "failed");
   assert.equal(retry.httpStatus, 503);
+  assert.match(retry.failureReason, /temporarily unavailable/);
   assert.equal(lookup.modelLookup, true);
   assert.equal(lookup.tokens, null);
   assert.equal(keyTest.feature, "key_test");
   assert.equal(keyTest.tokens.total, 130);
   assert.equal(timeout.outcome, "timeout");
+  assert.match(timeout.failureReason, /time limit/);
   assert.equal(rejected.httpStatus, 401);
+  assert.match(rejected.failureReason, /rejected the API key/);
   assert.equal(drafted.feature, "chat");
   assert.equal(drafted.formId, "checkin");
+  assert.equal(drafted.failureReason, undefined);
   const savedLog = await fs.readFile(log, "utf8");
   for (const secret of [privatePrompt, privateReply, privateError, key]) assert.ok(!savedLog.includes(secret));
+});
+
+test("records safe reasons for transport errors and incomplete provider responses", async () => {
+  const { trackAiRequest } = require("../src/agent/aiUsage");
+  const context = { provider: "openai", model: "fixture", feature: "chat" };
+  const entries = [];
+  const save = (entry) => entries.push(entry);
+  const connectionTimeout = new TypeError("fetch failed", {
+    cause: Object.assign(new Error("Private upstream connection details"), { code: "UND_ERR_CONNECT_TIMEOUT" })
+  });
+  const billingLimit = Object.assign(new Error("Private billing details"), { code: "billing_limit", status: 429 });
+  for (const error of [connectionTimeout, billingLimit]) {
+    await assert.rejects(trackAiRequest(save, context, async () => { throw error; }), (caught) => caught === error);
+  }
+  await trackAiRequest(save, context, async () => ({
+    status: "incomplete",
+    incomplete_details: { reason: "max_output_tokens" },
+    usage: { input_tokens: 12, output_tokens: 3, total_tokens: 15 }
+  }));
+  await trackAiRequest(save, { ...context, provider: "gemini" }, async () => ({
+    promptFeedback: { blockReason: "SAFETY" }
+  }));
+
+  assert.deepEqual(entries.map(({ outcome, failureReason }) => ({ outcome, failureReason })), [
+    { outcome: "timeout", failureReason: "Connecting to the provider timed out." },
+    { outcome: "failed", failureReason: "The provider reported a billing or API quota limit." },
+    { outcome: "incomplete", failureReason: "The response reached the model’s output token limit." },
+    { outcome: "failed", failureReason: "The provider blocked the request or response." }
+  ]);
+  assert.equal(entries[2].tokens.total, 15);
+  assert.ok(!JSON.stringify(entries).includes("Private"));
 });
 
 test("reports date ranges, survives interrupted writes, and pages without changing totals", async (t) => {

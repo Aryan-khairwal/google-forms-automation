@@ -7,6 +7,86 @@ const LOG_FILE = ".ai-usage.jsonl";
 const PAGE_SIZE = 25;
 let writeFailures = 0;
 
+const HTTP_FAILURES = {
+  400: "The provider rejected the request parameters.",
+  401: "The provider rejected the API key or credentials.",
+  403: "The API key or account lacks access to this request.",
+  404: "The requested model or API endpoint was unavailable.",
+  408: "The provider timed out waiting for the request.",
+  429: "The provider reported a rate or quota limit.",
+  500: "The provider reported an internal error.",
+  502: "The provider gateway received an invalid response.",
+  503: "The provider was temporarily unavailable.",
+  504: "The provider gateway timed out."
+};
+
+const NETWORK_FAILURES = {
+  UND_ERR_CONNECT_TIMEOUT: "Connecting to the provider timed out.",
+  UND_ERR_HEADERS_TIMEOUT: "Waiting for response headers timed out.",
+  UND_ERR_BODY_TIMEOUT: "Waiting for the response body timed out.",
+  ETIMEDOUT: "The network connection timed out.",
+  ENOTFOUND: "Could not resolve the provider’s hostname.",
+  EAI_AGAIN: "The DNS lookup for the provider temporarily failed.",
+  ECONNREFUSED: "The network connection was refused.",
+  ECONNRESET: "The network connection was reset.",
+  UND_ERR_SOCKET: "The network connection closed before the response finished.",
+  CERT_HAS_EXPIRED: "The provider connection used an expired TLS certificate.",
+  ERR_TLS_CERT_ALTNAME_INVALID: "The TLS certificate did not match the provider’s hostname."
+};
+
+const TIMEOUT_CODES = new Set(["UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "ETIMEDOUT"]);
+
+function failureFromError(error) {
+  const httpStatus = error?.upstreamStatus ?? error?.status ?? null;
+  const code = error?.cause?.code ?? error?.code;
+  const details = error?.errorDetails;
+  if (error?.code === "billing_limit") return { reason: "The provider reported a billing or API quota limit.", httpStatus };
+  if (error?.code === "context_length_exceeded") return { reason: "The request exceeded the model’s context window.", httpStatus };
+  if (Array.isArray(details) && details.some((detail) => detail?.reason === "API_KEY_INVALID")) {
+    return { reason: HTTP_FAILURES[401], httpStatus };
+  }
+  if (Number.isInteger(httpStatus)) return { reason: HTTP_FAILURES[error.status ?? httpStatus] ?? "The provider returned an HTTP error.", httpStatus };
+  if (TIMEOUT_CODES.has(code)) return { outcome: "timeout", reason: NETWORK_FAILURES[code] };
+  if (error?.name === "TimeoutError") return { outcome: "timeout", reason: "The request reached its time limit." };
+  if (error?.name === "AbortError" || error?.constructor?.name === "GoogleGenerativeAIAbortError") {
+    return { outcome: "cancelled", reason: "The request was interrupted before it completed." };
+  }
+  if (Object.hasOwn(NETWORK_FAILURES, code)) return { reason: NETWORK_FAILURES[code] };
+  if (error instanceof SyntaxError) return { reason: "The provider returned invalid JSON." };
+  if (error?.message === "fetch failed" || error?.message?.startsWith("[GoogleGenerativeAI Error]: Error fetching from ")) {
+    return { reason: "A network error prevented the request from completing." };
+  }
+  return { reason: "The request failed without a specific error from the provider." };
+}
+
+function failureFromResponse(provider, data) {
+  if (provider === "openai" && ["incomplete", "failed", "cancelled"].includes(data?.status)) {
+    const reason = {
+      max_output_tokens: "The response reached the model’s output token limit.",
+      content_filter: "The provider’s content filter stopped the response.",
+      max_messages: "The response reached the provider’s message limit."
+    };
+    const code = data.incomplete_details?.reason;
+    return {
+      outcome: data.status,
+      reason: Object.hasOwn(reason, code) ? reason[code] : {
+        incomplete: "The provider returned an incomplete response.",
+        failed: "The provider reported that generation failed.",
+        cancelled: "The provider reported that generation was cancelled."
+      }[data.status]
+    };
+  }
+  if (provider === "gemini") {
+    const finish = data?.candidates?.[0]?.finishReason;
+    const block = data?.promptFeedback?.blockReason;
+    if (finish === "MAX_TOKENS") return { outcome: "incomplete", reason: "The response reached the model’s output token limit." };
+    if ((block && block !== "BLOCK_REASON_UNSPECIFIED") || ["SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "RECITATION"].includes(finish)) {
+      return { outcome: "failed", reason: "The provider blocked the request or response." };
+    }
+  }
+  return null;
+}
+
 function tokenCount(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
@@ -47,25 +127,29 @@ async function trackAiRequest(recordUsage, context, request, getData = (result) 
   let tokens = null;
   let outcome = "completed";
   let httpStatus = null;
+  let failureReason;
   try {
     const response = await request();
     const data = getData(response);
     if (!modelLookup) tokens = readTokens(context.provider, data);
-    if (context.provider === "openai" && ["incomplete", "failed", "cancelled"].includes(data?.status)) {
-      outcome = data.status;
+    const failure = failureFromResponse(context.provider, data);
+    if (failure) {
+      outcome = failure.outcome;
+      failureReason = failure.reason;
     }
     return response;
   } catch (error) {
-    if (error.name === "TimeoutError") outcome = "timeout";
-    else if (error.name === "AbortError") outcome = "cancelled";
-    else outcome = "failed";
-    httpStatus = error.upstreamStatus ?? error.status ?? null;
+    const failure = failureFromError(error);
+    outcome = failure.outcome ?? "failed";
+    httpStatus = failure.httpStatus ?? null;
+    failureReason = failure.reason;
     throw error;
   } finally {
     await recordUsage({
       timestamp: new Date().toISOString(),
       ...context,
       outcome,
+      failureReason,
       httpStatus: Number.isInteger(httpStatus) ? httpStatus : null,
       durationMs: Math.round(performance.now() - start),
       modelLookup,
