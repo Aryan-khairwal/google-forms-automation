@@ -1,6 +1,7 @@
 const { appendFile, open } = require("node:fs/promises");
 const { createInterface } = require("node:readline");
 const { localPath } = require("../config/localPaths");
+const { tokenPrices } = require("../config/aiPricing");
 const { localDate } = require("../utils/localDate.mjs");
 
 const LOG_FILE = ".ai-usage.jsonl";
@@ -198,7 +199,17 @@ async function* usageEntries() {
   }
 }
 
-function addUsage(summary, tokens, modelLookup) {
+function estimateCost({ provider, model, date, tokens, modelLookup }) {
+  if (modelLookup) return null;
+  const prices = tokenPrices(provider, model, date);
+  const input = tokenCount(tokens?.input);
+  const output = tokenCount(tokens?.output);
+  const cached = tokenCount(tokens?.cached) ?? 0;
+  if (!prices || input === null || output === null || cached > input) return null;
+  return ((input - cached) * prices.input + cached * prices.cached + output * prices.output) / 1_000_000;
+}
+
+function addUsage(summary, tokens, modelLookup, estimatedCostUsd) {
   summary.requests++;
   const input = tokenCount(tokens?.input);
   const output = tokenCount(tokens?.output);
@@ -209,10 +220,15 @@ function addUsage(summary, tokens, modelLookup) {
   if (output !== null) summary.outputReported++;
   if (tokenCount(tokens?.total) !== null) summary.reported++;
   else if (!modelLookup) summary.unreported++;
+  if (estimatedCostUsd !== null) summary.estimatedCostUsd = (summary.estimatedCostUsd ?? 0) + estimatedCostUsd;
+  else if (!modelLookup) summary.unestimatedRequests++;
 }
 
 function emptySummary() {
-  return { requests: 0, input: 0, output: 0, total: 0, inputReported: 0, outputReported: 0, reported: 0, unreported: 0 };
+  return {
+    requests: 0, input: 0, output: 0, total: 0, inputReported: 0, outputReported: 0, reported: 0, unreported: 0,
+    estimatedCostUsd: null, unestimatedRequests: 0
+  };
 }
 
 async function readAiUsage({ days, before, now = new Date() }) {
@@ -239,10 +255,11 @@ async function readAiUsage({ days, before, now = new Date() }) {
     if (days !== null && dayKey < firstDate) continue;
 
     const { provider, model, tokens, modelLookup } = request;
-    addUsage(summary, tokens, modelLookup);
+    const estimatedCostUsd = estimateCost(entry);
+    addUsage(summary, tokens, modelLookup, estimatedCostUsd);
     const key = JSON.stringify([provider, model]);
     if (!models.has(key)) models.set(key, { provider, model, ...emptySummary() });
-    addUsage(models.get(key), tokens, modelLookup);
+    addUsage(models.get(key), tokens, modelLookup, estimatedCostUsd);
 
     const day = daily.get(dayKey);
     if (day) {
@@ -256,7 +273,7 @@ async function readAiUsage({ days, before, now = new Date() }) {
     }
 
     if (before === null || request.id < before) {
-      requests.push(request);
+      requests.push({ ...request, estimatedCostUsd });
       if (requests.length > PAGE_SIZE + 1) requests.shift();
     }
   }

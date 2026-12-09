@@ -95,7 +95,8 @@ test("logs provider attempts and reported tokens without exposing credentials or
   const report = await (await localFetch(`${endpoint}/ai-usage?days=all`)).json();
   assert.deepEqual(report.summary, {
     requests: 7, input: 405, output: 95, total: 500,
-    inputReported: 3, outputReported: 3, reported: 3, unreported: 3
+    inputReported: 3, outputReported: 3, reported: 3, unreported: 3,
+    estimatedCostUsd: null, unestimatedRequests: 6
   });
   const [suggestions, retry, lookup, keyTest, timeout, rejected, drafted] = report.requests;
   assert.deepEqual(suggestions.tokens, { input: 205, output: 35, total: 240, cached: 40, reasoning: 25 });
@@ -105,6 +106,7 @@ test("logs provider attempts and reported tokens without exposing credentials or
   assert.match(retry.failureReason, /temporarily unavailable/);
   assert.equal(lookup.modelLookup, true);
   assert.equal(lookup.tokens, null);
+  assert.equal(lookup.estimatedCostUsd, null);
   assert.equal(keyTest.feature, "key_test");
   assert.equal(keyTest.tokens.total, 130);
   assert.equal(timeout.outcome, "timeout");
@@ -155,8 +157,9 @@ test("reports date ranges, survives interrupted writes, and pages without changi
   const now = new Date(2026, 11, 2, 12);
   const old = new Date(2026, 10, 10, 12);
   const entry = {
-    timestamp: now.toISOString(), provider: "openai", model: "fixture", feature: "chat",
-    formId: "status", outcome: "completed", modelLookup: false, tokens: { input: 0, output: 0, total: 0 }
+    timestamp: now.toISOString(), provider: "openai", model: "gpt-5-mini", feature: "chat",
+    formId: "status", outcome: "completed", modelLookup: false,
+    tokens: { input: 100, cached: 20, output: 30, reasoning: 15, total: 130 }
   };
   await appendAiUsage({ ...entry, timestamp: old.toISOString() });
   await fs.appendFile(log, '{"timestamp":');
@@ -164,7 +167,11 @@ test("reports date ranges, survives interrupted writes, and pages without changi
   const latest = await readAiUsage({ days: 7, before: null, now });
   assert.equal(latest.summary.requests, 26);
   assert.equal(latest.summary.reported, 26);
-  assert.equal(latest.summary.total, 0);
+  assert.equal(latest.summary.total, 26 * 130);
+  assert.equal(latest.requests[0].estimatedCostUsd, 0.0000805);
+  assert.equal(Math.round(latest.summary.estimatedCostUsd * 1e9), 26 * 80_500);
+  assert.equal(latest.models[0].estimatedCostUsd, latest.summary.estimatedCostUsd);
+  assert.equal(latest.summary.unestimatedRequests, 0);
   assert.equal(latest.unreadableEntries, 1);
   assert.equal(latest.daily.length, 7);
   assert.equal(latest.daily.at(-1).reported, 26);
@@ -177,7 +184,26 @@ test("reports date ranges, survives interrupted writes, and pages without changi
   assert.equal(older.nextBefore, null);
   const month = await readAiUsage({ days: 30, before: null, now });
   assert.equal(month.summary.requests, 27);
+  assert.equal(Math.round(month.summary.estimatedCostUsd * 1e9), 27 * 80_500);
   assert.equal(month.daily.length, 30);
   const all = await readAiUsage({ days: null, before: null, now });
   assert.equal(all.summary.requests, 27);
+});
+
+test("uses the Gemini rate for the request date and excludes usage without verifiable pricing", async (t) => {
+  await useDataDirectory(t);
+  const { appendAiUsage, readAiUsage } = require("../src/agent/aiUsage");
+  const entry = {
+    timestamp: "2026-12-31T23:59:59.000Z", provider: "gemini", model: "gemini-3.8-flash",
+    tokens: { input: 100, cached: 20, output: 30, reasoning: 15, total: 130 }
+  };
+  await appendAiUsage(entry);
+  await appendAiUsage({ ...entry, timestamp: "2027-01-01T00:00:00.000Z" });
+  await appendAiUsage({ ...entry, model: "gemini-flash-latest" });
+  await appendAiUsage({ ...entry, tokens: null });
+
+  const report = await readAiUsage({ days: null, before: null });
+  assert.deepEqual(report.requests.map(({ estimatedCostUsd }) => estimatedCostUsd), [null, null, 0.000348, 0.000174]);
+  assert.equal(report.summary.unestimatedRequests, 2);
+  assert.equal(report.summary.estimatedCostUsd, 0.000522);
 });

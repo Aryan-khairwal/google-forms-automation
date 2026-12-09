@@ -11,6 +11,7 @@ const outcomeNames = {
   cancelled: "Cancelled"
 };
 const number = new Intl.NumberFormat();
+const usd = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 4 });
 const requestTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const chartDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 const control = "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-45";
@@ -21,6 +22,12 @@ function usageLabel({ feature, formId, modelLookup }) {
   if (feature === "key_test") return "API key test";
   if (feature === "suggestions") return "Check-in suggestions";
   return formTemplates[formId]?.label ?? "Form chat";
+}
+
+function formatCost(value) {
+  if (value == null) return "—";
+  if (value > 0 && value < 0.0001) return `<${usd.format(0.0001)}`;
+  return usd.format(value);
 }
 
 function DailyTokens({ daily }) {
@@ -145,7 +152,7 @@ export default function AiUsageModal({ onClose }) {
         )}
         {summary?.requests > 0 && (
           <>
-            <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
               {[
                 ["API requests", summary.requests],
                 ["Reported tokens", summary.reported ? summary.total : null],
@@ -157,11 +164,19 @@ export default function AiUsageModal({ onClose }) {
                   <dd className="mt-1 text-lg font-semibold tabular-nums">{value === null ? "—" : number.format(value)}</dd>
                 </div>
               ))}
+              <div className="col-span-2 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:col-span-1">
+                <dt className="text-xs font-medium text-slate-600">Estimated cost (USD)</dt>
+                <dd className="mt-1 text-lg font-semibold tabular-nums">{formatCost(summary.estimatedCostUsd)}</dd>
+              </div>
             </dl>
             <p className="text-xs text-slate-600">
               {number.format(summary.reported)} {summary.reported === 1 ? "request" : "requests"} reported a token total.
               {summary.unreported > 0 && ` ${number.format(summary.unreported)} ${summary.unreported === 1 ? "request had" : "requests had"} no token total.`}
               {" "}Output includes reported reasoning tokens. Gemini model lookups do not generate tokens.
+            </p>
+            <p className="text-xs text-slate-600">
+              Estimates use standard paid text rates.
+              {summary.unestimatedRequests > 0 && ` ${number.format(summary.unestimatedRequests)} ${summary.unestimatedRequests === 1 ? "request is" : "requests are"} excluded from the cost estimate because token counts or pricing were unavailable.`}
             </p>
 
             <div className="grid gap-4 lg:grid-cols-2">
@@ -174,6 +189,7 @@ export default function AiUsageModal({ onClose }) {
                       <th scope="col" className="py-1 text-left font-medium">Provider and model</th>
                       <th scope="col" className="px-2 text-right font-medium">Requests</th>
                       <th scope="col" className="text-right font-medium">Reported tokens</th>
+                      <th scope="col" className="whitespace-nowrap pl-2 text-right font-medium">Est. cost</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -182,6 +198,7 @@ export default function AiUsageModal({ onClose }) {
                         <th scope="row" className="break-all py-1.5 text-left text-xs font-medium">{providerNames[model.provider]} <span className="text-slate-600">{model.model}</span></th>
                         <td className="px-2 text-right tabular-nums">{number.format(model.requests)}</td>
                         <td className="text-right tabular-nums">{model.reported ? number.format(model.total) : "—"}</td>
+                        <td className="whitespace-nowrap pl-2 text-right tabular-nums">{formatCost(model.estimatedCostUsd)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -194,7 +211,7 @@ export default function AiUsageModal({ onClose }) {
                 <caption className="px-3 py-2.5 text-left font-semibold">Request log</caption>
                 <thead className="whitespace-nowrap bg-slate-50 text-xs text-slate-600">
                   <tr>
-                    {["Time", "Provider and model", "Activity", "Result", "Input", "Output", "Total"].map((label, index) => (
+                    {["Time", "Provider and model", "Activity", "Result", "Input", "Output", "Total", "Est. cost"].map((label, index) => (
                       <th key={label} scope="col" className={`${cell} font-medium ${index >= 4 ? "text-right" : ""}`}>{label}</th>
                     ))}
                   </tr>
@@ -220,6 +237,9 @@ export default function AiUsageModal({ onClose }) {
                       <TokenCell value={request.tokens?.input} subset={request.tokens?.cached} subsetLabel="cached" modelLookup={request.modelLookup} />
                       <TokenCell value={request.tokens?.output} subset={request.tokens?.reasoning} subsetLabel="reasoning" modelLookup={request.modelLookup} />
                       <TokenCell value={request.tokens?.total} modelLookup={request.modelLookup} />
+                      <td className={`${cell} whitespace-nowrap text-right tabular-nums`}>
+                        {request.modelLookup ? "N/A" : formatCost(request.estimatedCostUsd)}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
